@@ -138,6 +138,11 @@ public static class Repo
             .Filter("invoice_date", Operator.LessThanOrEqual, D(to))
             .Order("line_id", Ordering.Ascending));
 
+    /// One invoice as v_invoice has it now: the header an edit of a confirmed sale starts from.
+    public static async Task<VInvoice?> InvoiceAsync(long invoiceId) =>
+        (await Db.Client.From<VInvoice>().Filter(InvoiceIdColumn, Operator.Equals, invoiceId.ToString()).Get())
+            .Models.FirstOrDefault();
+
     /// Every line of every posted invoice, imported or confirmed in the app, for the Sales entry
     /// table's Confirmed rows (Nov 2026). Read only.
     public static async Task<List<VSalesLine>> PostedSalesLinesAsync() =>

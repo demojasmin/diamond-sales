@@ -729,6 +729,9 @@ public sealed class SaleLine : Notifier
     /// The sales_line row it was read from, so a line taken off the table stays off after a reload.
     public long SourceLineId { get; init; }
 
+    /// The posted invoice it belongs to, for Edit / Remark / Remove on a confirmed row (Dec 2026).
+    public long SourceInvoiceId { get; init; }
+
     /// The Entry Type column.
     public string EntryType => IsImported ? "Imported Sale" : "Manually Added Sale";
 
@@ -765,7 +768,7 @@ public sealed class SaleLine : Notifier
         "Fix"   => "Fix this line: " + _error,
         "Draft" => "Fix — not finished: " + (_error ?? DealProblem),
         "Added" => "Ready: on this invoice and holding its stock. Pending confirmation — press Confirm.",
-        "Confirmed" => $"{SourceInvoiceNo}: already confirmed. Shown for reference only.",
+        "Confirmed" => $"{SourceInvoiceNo}: confirmed. Edit, Remark and Remove update that invoice and its stock.",
         _       => "New line: type size, grade, weight and price here, then press Edit to set the buyer. Or use Add sale.",
     };
 
@@ -1110,6 +1113,7 @@ public sealed class InvoiceEntry : Notifier
     {
         ConfirmedLines = confirmed;
         Repage();
+        Raise(nameof(EntriesStarted));
     }
 
     // ── what the grid shows: the same lines, narrowed and paged ────────────
@@ -1298,7 +1302,9 @@ public sealed class InvoiceEntry : Notifier
     /// visibly started. Counting the extra rows as well as the filled ones fixes that: adding a row
     /// is starting work, even before anything is typed into it.
     /// </summary>
-    public int EntriesStarted => Math.Max(Lines.Count - 1, 0) + RealLines.Count;
+    /// Confirmed rows count too (Dec 2026): they share this table, so on a PC with no Ready
+    /// lines the hint sat on top of the confirmed sales.
+    public int EntriesStarted => Math.Max(Lines.Count - 1, 0) + RealLines.Count + ConfirmedLines.Count;
 
     public void Recalculate()
     {

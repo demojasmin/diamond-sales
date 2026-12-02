@@ -101,7 +101,6 @@
             <TextBlock Text="DATE" Style="{StaticResource Field}"/>
             <DatePicker x:Name="DealDate" Height="34" SelectedDate="{Binding DealDate}"
                         Style="{StaticResource AppDatePicker}" AutomationProperties.Name="Date"
-                        ToolTip="Today or later. Past dates are not allowed."
                         DateValidationError="DealDate_Invalid"/>
           </StackPanel>
           <StackPanel Grid.Column="2">
@@ -207,11 +206,11 @@
                                 Binding="{Binding PricePerCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}"/>
             <DataGridTextColumn Header="Ex Rate" Width="66*" MinWidth="72" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
                                 Binding="{Binding ExRate, UpdateSourceTrigger=LostFocus}"/>
-            <DataGridTextColumn Header="Less 1" Width="60*" MinWidth="60" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
+            <DataGridTextColumn Header="Less 1" Width="80*" MinWidth="80" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
                                 Binding="{Binding Less1Pct, UpdateSourceTrigger=LostFocus}"/>
-            <DataGridTextColumn Header="Less 2" Width="60*" MinWidth="60" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
+            <DataGridTextColumn Header="Less 2" Width="80*" MinWidth="80" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
                                 Binding="{Binding Less2Pct, UpdateSourceTrigger=LostFocus}"/>
-            <DataGridTextColumn Header="Amount" Width="110*" MinWidth="92" IsReadOnly="True" HeaderStyle="{StaticResource AppNumericHeader}"
+            <DataGridTextColumn Header="Amount" Width="150*" MinWidth="150" IsReadOnly="True" HeaderStyle="{StaticResource AppNumericHeader}"
                                 Binding="{Binding Amount, StringFormat=N2, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
                                 ElementStyle="{StaticResource Num}"/>
             <!-- REMARK as a box to type into (Nov 2026), with a hint while it is empty. Saved with

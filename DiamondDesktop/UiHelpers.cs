@@ -907,33 +907,15 @@ public sealed class StockStateConverter : IValueConverter
 /// </summary>
 public static class Money
 {
-    private const decimal Billion = 1_000_000_000m, Million = 1_000_000m, Thousand = 1_000m;
 
     /// <summary>The plain figure, at the configured decimals. See Policy.MoneyPrecision.</summary>
     public static string Exact(decimal value) => Data.Policy.Format(value);
 
     public static string Exact(decimal? value) => value is { } v ? Exact(v) : "—";
 
-    public static string Short(decimal value)
-    {
-        decimal size = Math.Abs(value);
-        // Below a thousand there is nothing to shorten, and rounding a small figure to the
-        // configured decimals is what every other number on the screen already does.
-        if (size < Thousand) return Exact(value);
-
-        (decimal unit, string suffix) = size >= Billion ? (Billion, " B")
-                                      : size >= Million ? (Million, " M")
-                                                        : (Thousand, " K");
-
-        // Two decimals on the quotient regardless of money_precision: 1.25 M, not 1.3 M, so the
-        // figure still carries the precision someone would read out loud. At money_precision 0 a
-        // shortened figure would otherwise collapse to "1 M" and lose a quarter of a billion.
-        //
-        // Invariant grouping on the quotient, not the machine's: the app runs under en-IN, whose
-        // groups are 2,10,00,000 — pairing a lakh-grouped quotient with a "B" suffix reads as two
-        // different systems in one figure. This only shows at all past a thousand billion.
-        return (value / unit).ToString("N2", CultureInfo.InvariantCulture) + suffix;
-    }
+    /// Full figure everywhere (Dec 2026): the K / M / B short form is retired at the client's
+    /// request, so every amount on every page reads in full. Callers are unchanged.
+    public static string Short(decimal value) => Exact(value);
 
     public static string Short(decimal? value) => value is { } v ? Short(v) : "—";
 }
