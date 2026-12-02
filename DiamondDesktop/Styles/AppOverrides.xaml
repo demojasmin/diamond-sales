@@ -849,6 +849,19 @@
                     </Grid>
 
                     <ControlTemplate.Triggers>
+                        <!-- Swap the day grid for the month/year grid when the header (or Ctrl+arrow)
+                             switches mode, as the stock template does. Without this the header
+                             showed "2025" over a stale day grid whose clicks set nothing (30 Nov 2026). -->
+                        <DataTrigger Value="Year"
+                                     Binding="{Binding DisplayMode, RelativeSource={RelativeSource FindAncestor, AncestorType=Calendar}}">
+                            <Setter TargetName="PART_MonthView" Property="Visibility" Value="Hidden"/>
+                            <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                        <DataTrigger Value="Decade"
+                                     Binding="{Binding DisplayMode, RelativeSource={RelativeSource FindAncestor, AncestorType=Calendar}}">
+                            <Setter TargetName="PART_MonthView" Property="Visibility" Value="Hidden"/>
+                            <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
                         <!-- The header button is not a month picker in the year view; the stock
                              template disables it the same way. -->
                         <Trigger Property="IsEnabled" Value="False">

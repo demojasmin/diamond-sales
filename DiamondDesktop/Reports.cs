@@ -173,90 +173,8 @@ public static class Reports
     /// </summary>
     public static FlowDocument BuildApprovalNote(VInvoice invoice, List<VSalesLine> lines, Letterhead head)
     {
-        var doc = new FlowDocument
-        {
-            PageWidth = A4Width,
-            PageHeight = A4Height,
-            PagePadding = new Thickness(MarginSide, MarginTop, MarginSide, MarginBottom),
-
-            // The usable width, NOT double.PositiveInfinity. Infinity is right for a document that
-            // must never split into text columns, and catastrophic here: it makes the content area
-            // unbounded, so every GridUnitType.Star column resolves to nothing and the table lays
-            // out one character per line. One column exactly as wide as the page does both jobs.
-            ColumnWidth = Usable,
-
-            // Without this the text column is allowed to GROW past ColumnWidth, the content area
-            // stops being a known width, and GridUnitType.Star resolves to nothing -- which prints
-            // as one character per line down a column two pixels wide. Every column below is a
-            // fixed width for the same reason: a printed form is a fixed layout, and star widths in
-            // a FlowDocument table are one property away from collapsing silently.
-            IsColumnWidthFlexible = false,
-            // Arial, as the reference sets it. Segoe UI is Windows' screen face and set the note
-            // half a millimetre narrower per line, so the ruled columns and the text in them came
-            // off two different drawings.
-            FontFamily = new FontFamily("Arial"),
-            FontSize = 16,
-            Foreground = Ink,
-            TextAlignment = TextAlignment.Left,
-        };
-
-        // ── the letterhead ─────────────────────────────────────────────────
-        var banner = new Table { CellSpacing = 0, Margin = new Thickness(0) };
-        banner.Columns.Add(new TableColumn { Width = new GridLength(132) });
-        banner.Columns.Add(new TableColumn { Width = new GridLength(Usable - 264) });
-        banner.Columns.Add(new TableColumn { Width = new GridLength(132) });
-        var bannerRows = new TableRowGroup();
-        banner.RowGroups.Add(bannerRows);
-
-        var top = new TableRow();
-        // The left cell is deliberately empty: the reference reserves the width so the title sits
-        // on the page's centre line rather than the centre of what is left beside the telephone.
-        top.Cells.Add(Plain(new Paragraph()));
-        top.Cells.Add(Plain(new Paragraph(new Underline(new Bold(new Run("APPROVAL NOTE"))))
-        { TextAlignment = TextAlignment.Center, FontSize = 20, Margin = new Thickness(0, 2, 0, 0) }));
-        top.Cells.Add(Plain(new Paragraph(new Run($"Tel.: {head.Tel}" + Environment.NewLine + $"O.BC : {head.Qbc}"))
-        { TextAlignment = TextAlignment.Right, FontSize = 17.5, Margin = new Thickness(0) }));
-        bannerRows.Rows.Add(top);
-        doc.Blocks.Add(banner);
-
-        // ── the mark beside the wordmark ───────────────────────────────────
-        // One row, not a centred stack: the reference sets the mark 128 square at the wordmark's
-        // left, and the two read as one lockup only while they sit on the same line.
-        var lockup = new Table { CellSpacing = 0, Margin = new Thickness(0, 6, 0, 0) };
-        lockup.Columns.Add(new TableColumn { Width = new GridLength(128) });
-        lockup.Columns.Add(new TableColumn { Width = new GridLength(20) });   // the reference's gap
-        lockup.Columns.Add(new TableColumn { Width = new GridLength(Usable - 148) });
-        var lockupRows = new TableRowGroup();
-        lockup.RowGroups.Add(lockupRows);
-
-        var lockupRow = new TableRow();
-        lockupRow.Cells.Add(Plain(Mark()));
-        lockupRow.Cells.Add(Plain(new Paragraph()));
-
-        var name = new Section { Margin = new Thickness(0) };
-        name.Blocks.Add(new Paragraph(new Bold(new Run(head.Name)))
-        {
-            FontSize = 56,
-            TextAlignment = TextAlignment.Center,
-            Foreground = Wordmark,
-            Margin = new Thickness(0),
-        });
-        // The trade line sits on a tint on the pad, which is what separates the name from the
-        // address without a rule between them.
-        name.Blocks.Add(new Paragraph(new Bold(new Run(head.Trade)))
-        {
-            FontSize = 14.5,
-            TextAlignment = TextAlignment.Center,
-            Background = Band,
-            Padding = new Thickness(6, 3, 6, 4),
-            Margin = new Thickness(0, 8, 0, 0),
-        });
-        lockupRow.Cells.Add(Plain(name));
-        lockupRows.Rows.Add(lockupRow);
-        doc.Blocks.Add(lockup);
-
-        doc.Blocks.Add(new Paragraph(new Run($"{head.Address}" + Environment.NewLine + $"Email : {head.Email}"))
-        { FontSize = 14, LineHeight = 21, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) });
+        var doc = NewA4();
+        AddLetterhead(doc, head, "APPROVAL NOTE");
 
         // ── who it is going to ─────────────────────────────────────────────
         // The pad rules a blank for each of these. A value we hold is printed on the rule; one we
@@ -366,6 +284,231 @@ public static class Reports
         doc.Blocks.Add(TwoUp("Thru / Receiver's Sign", "Authorised Sign.", ruleRight: false));
 
         return doc;
+    }
+
+    /// <summary>The A4 page every printed note is set on. See BuildApprovalNote for the why of each setting.</summary>
+    private static FlowDocument NewA4()
+    {
+        return new FlowDocument
+        {
+            PageWidth = A4Width,
+            PageHeight = A4Height,
+            PagePadding = new Thickness(MarginSide, MarginTop, MarginSide, MarginBottom),
+
+            // The usable width, NOT double.PositiveInfinity. Infinity is right for a document that
+            // must never split into text columns, and catastrophic here: it makes the content area
+            // unbounded, so every GridUnitType.Star column resolves to nothing and the table lays
+            // out one character per line. One column exactly as wide as the page does both jobs.
+            ColumnWidth = Usable,
+
+            // Without this the text column is allowed to GROW past ColumnWidth, the content area
+            // stops being a known width, and GridUnitType.Star resolves to nothing -- which prints
+            // as one character per line down a column two pixels wide. Every column below is a
+            // fixed width for the same reason: a printed form is a fixed layout, and star widths in
+            // a FlowDocument table are one property away from collapsing silently.
+            IsColumnWidthFlexible = false,
+            // Arial, as the reference sets it. Segoe UI is Windows' screen face and set the note
+            // half a millimetre narrower per line, so the ruled columns and the text in them came
+            // off two different drawings.
+            FontFamily = new FontFamily("Arial"),
+            FontSize = 16,
+            Foreground = Ink,
+            TextAlignment = TextAlignment.Left,
+        };
+    }
+
+    /// <summary>The pad's letterhead: title and telephone, the mark beside the wordmark, the address.</summary>
+    private static void AddLetterhead(FlowDocument doc, Letterhead head, string title)
+    {
+
+        // ── the letterhead ─────────────────────────────────────────────────
+        var banner = new Table { CellSpacing = 0, Margin = new Thickness(0) };
+        banner.Columns.Add(new TableColumn { Width = new GridLength(132) });
+        banner.Columns.Add(new TableColumn { Width = new GridLength(Usable - 264) });
+        banner.Columns.Add(new TableColumn { Width = new GridLength(132) });
+        var bannerRows = new TableRowGroup();
+        banner.RowGroups.Add(bannerRows);
+
+        var top = new TableRow();
+        // The left cell is deliberately empty: the reference reserves the width so the title sits
+        // on the page's centre line rather than the centre of what is left beside the telephone.
+        top.Cells.Add(Plain(new Paragraph()));
+        top.Cells.Add(Plain(new Paragraph(new Underline(new Bold(new Run(title))))
+        { TextAlignment = TextAlignment.Center, FontSize = 20, Margin = new Thickness(0, 2, 0, 0) }));
+        top.Cells.Add(Plain(new Paragraph(new Run($"Tel.: {head.Tel}" + Environment.NewLine + $"O.BC : {head.Qbc}"))
+        { TextAlignment = TextAlignment.Right, FontSize = 17.5, Margin = new Thickness(0) }));
+        bannerRows.Rows.Add(top);
+        doc.Blocks.Add(banner);
+
+        // ── the mark beside the wordmark ───────────────────────────────────
+        // One row, not a centred stack: the reference sets the mark 128 square at the wordmark's
+        // left, and the two read as one lockup only while they sit on the same line.
+        var lockup = new Table { CellSpacing = 0, Margin = new Thickness(0, 6, 0, 0) };
+        lockup.Columns.Add(new TableColumn { Width = new GridLength(128) });
+        lockup.Columns.Add(new TableColumn { Width = new GridLength(20) });   // the reference's gap
+        lockup.Columns.Add(new TableColumn { Width = new GridLength(Usable - 148) });
+        var lockupRows = new TableRowGroup();
+        lockup.RowGroups.Add(lockupRows);
+
+        var lockupRow = new TableRow();
+        lockupRow.Cells.Add(Plain(Mark()));
+        lockupRow.Cells.Add(Plain(new Paragraph()));
+
+        var name = new Section { Margin = new Thickness(0) };
+        name.Blocks.Add(new Paragraph(new Bold(new Run(head.Name)))
+        {
+            FontSize = 56,
+            TextAlignment = TextAlignment.Center,
+            Foreground = Wordmark,
+            Margin = new Thickness(0),
+        });
+        // The trade line sits on a tint on the pad, which is what separates the name from the
+        // address without a rule between them.
+        name.Blocks.Add(new Paragraph(new Bold(new Run(head.Trade)))
+        {
+            FontSize = 14.5,
+            TextAlignment = TextAlignment.Center,
+            Background = Band,
+            Padding = new Thickness(6, 3, 6, 4),
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        lockupRow.Cells.Add(Plain(name));
+        lockupRows.Rows.Add(lockupRow);
+        doc.Blocks.Add(lockup);
+
+        doc.Blocks.Add(new Paragraph(new Run($"{head.Address}" + Environment.NewLine + $"Email : {head.Email}"))
+        { FontSize = 14, LineHeight = 21, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) });
+    }
+
+    /// <summary>
+    /// Memo entry's print (Dec 2026): the approval note's ruled table carrying the fields of the
+    /// client's memo pad -- To / PAN / Through / Date, On Behalf Of / By / Broker / Seal No, then
+    /// No / Shape / Size / Description / Carats / Ask Pri $ / Remarks and a Total row with the
+    /// taxable value. NO letterhead above it and no GSTIN / signature footer below it, on request:
+    /// the pad it is printed on carries both. Prints what the Print adjustment window holds.
+    /// </summary>
+    public static string? PrintMemo(MemoPrint memo)
+    {
+        var dialog = new PrintDialog();
+        try { if (dialog.ShowDialog() != true) return null; }
+        catch (Exception e) { return $"No printer available — {e.Message}"; }
+
+        var doc = BuildMemo(memo);
+        try { dialog.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator, "Memo"); }
+        catch (Exception e) { return $"Could not print the memo — {e.Message}"; }
+        return $"Sent the memo for {memo.To} to the printer";
+    }
+
+    public static FlowDocument BuildMemo(MemoPrint memo)
+    {
+        var doc = NewA4();
+
+        // ── who and when, four to a line as on the pad; blank rules are written on by hand ──
+        doc.Blocks.Add(FourUp(top: 0, ("To :", memo.To), ("PAN :", memo.Pan), ("Through :", memo.Through),
+                              ("Date :", memo.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture))));
+        // On Behalf Of last, two quarters wide: it carries a name and often a firm with it.
+        doc.Blocks.Add(Quarters(top: 10, ("By :", memo.By, 1), ("Broker :", memo.Broker, 1),
+                                ("On Behalf Of :", memo.OnBehalfOf, 2)));
+
+        // ── the goods ──────────────────────────────────────────────────────
+        var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 14, 0, 0) };
+        // No 5%  Shape 10%  Grade Desc 15%  Size 9%  Size Desc 15%  Carats 11%  Ask Pri 13%  Remarks: the rest
+        double[] share = [0.05, 0.10, 0.15, 0.09, 0.15, 0.11, 0.13];
+        foreach (double w in share) table.Columns.Add(new TableColumn { Width = new GridLength(Usable * w) });
+        table.Columns.Add(new TableColumn { Width = new GridLength(Usable * (1 - share.Sum())) });
+        if (WatermarkOrNull() is { } watermark) table.Background = new ImageBrush(watermark);
+
+        var rows = new TableRowGroup();
+        table.RowGroups.Add(rows);
+        rows.Rows.Add(NoteRow(true, "No", "Grade", "Grade\nDescription", "Size", "Size\nDescription",
+                              "Carats", "Ask Pri $", "Remarks"));
+
+        // ONE ROW PER GRADE OR SIZE (Dec 2026): lines sharing a grade, or a size, print as one row,
+        // in the order they first appear: carats added up, the price the row averages at (so
+        // carats x price is still its value), and each distinct grade, size, description and
+        // remark listed once.
+        int n = 0;
+        foreach (var g in MemoPrintRows(memo.Lines))
+        {
+            n++;
+            decimal ct = g.Sum(l => l.WeightCt);
+            decimal price = ct == 0 ? 0 : Math.Round(g.Sum(l => l.WeightCt * l.PricePerCt) / ct, 3);
+            static string Join(IEnumerable<string?> parts) =>
+                string.Join(", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct());
+            rows.Rows.Add(NoteRow(false, n.ToString(CultureInfo.InvariantCulture),
+                                  Join(g.Select(l => GradeNames.Short(l.GradeCode))), Join(g.Select(l => l.GradeDescription)),
+                                  Join(g.Select(l => SizeNames.Short(l.SizeCode))), Join(g.Select(l => l.SizeDescription)),
+                                  N3(ct), N3(price),
+                                  Join(g.Select(l => l.Remark))));
+        }
+        for (int i = n + 1; i <= NoteRows; i++)
+            rows.Rows.Add(NoteRow(false, "", "", "", "", "", "", "", ""));
+
+        decimal carats = memo.Lines.Sum(l => l.WeightCt);
+        decimal value = Math.Round(memo.Lines.Sum(l => l.WeightCt * l.PricePerCt), 2);
+        // The Ask Pri total is the price the whole parcel averages at -- on one line, its own price.
+        decimal avg = carats == 0 ? 0 : Math.Round(value / carats, 3);
+        rows.Rows.Add(NoteRow(true, "", "", "", "", "Total", N3(carats), N3(avg),
+                              $"Taxable value : {N(value)} $"));
+        doc.Blocks.Add(table);
+
+        return doc;
+    }
+
+    /// <summary>
+    /// The printed memo's rows: lines joined when they share a grade OR a size, and through each
+    /// other too (1MB -6.5, 1MB +6.5 and II +6.5 are one row). Each row keeps its lines in memo
+    /// order, and rows come in the order of their first line.
+    /// ponytail: O(n²) merge, fine for the dozen lines a memo holds.
+    /// </summary>
+    public static List<List<MemoItem>> MemoPrintRows(IReadOnlyList<MemoItem> lines)
+    {
+        var groups = new List<List<int>>();            // positions in the memo
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            var touching = groups.Where(g => g.Any(o => lines[o].GradeCode == l.GradeCode
+                                                     || lines[o].SizeCode == l.SizeCode)).ToList();
+            var into = touching.FirstOrDefault() ?? [];
+            if (touching.Count == 0) groups.Add(into);
+            foreach (var other in touching.Skip(1)) { into.AddRange(other); groups.Remove(other); }
+            into.Add(i);
+        }
+        // memo order inside each row, rows by their first line
+        return groups.Select(g => g.Order().ToList()).OrderBy(g => g[0])
+                     .Select(g => g.Select(i => lines[i]).ToList()).ToList();
+    }
+
+    private static string N3(decimal value) => value.ToString("N3", CultureInfo.InvariantCulture);
+
+    /// Four ruled "Label  value" fields on one line. An empty label leaves its quarter blank.
+    private static Table FourUp(double top, params (string Label, string? Value)[] fields) =>
+        Quarters(top, fields.Select(f => (f.Label, f.Value, 1)).ToArray());
+
+    /// Ruled fields on one line, each spanning a number of quarters of it, so a wide field on one
+    /// line still lines up with the quarters of the line above.
+    private static Table Quarters(double top, params (string Label, string? Value, int Span)[] fields)
+    {
+        var t = new Table { CellSpacing = 0, Margin = new Thickness(0, top, 0, 0) };
+        const double gap = 12;
+        double q = (Usable - gap * 3) / 4;
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (i > 0) t.Columns.Add(new TableColumn { Width = new GridLength(gap) });
+            int span = fields[i].Span;
+            t.Columns.Add(new TableColumn { Width = new GridLength(q * span + gap * (span - 1)) });
+        }
+        var g = new TableRowGroup();
+        t.RowGroups.Add(g);
+        var row = new TableRow();
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (i > 0) row.Cells.Add(Plain(new Paragraph()));
+            var (label, value, _) = fields[i];
+            row.Cells.Add(Plain(label == "" ? new Paragraph() : Ruled(label, value, 0)));
+        }
+        g.Rows.Add(row);
+        return t;
     }
 
     /// The pad's ruled depth. Fewer lines than this and the rules are drawn anyway.

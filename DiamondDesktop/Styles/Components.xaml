@@ -512,7 +512,7 @@
   <DataTemplate x:Key="UserRoleBadge">
     <Border x:Name="Chip" CornerRadius="999" Padding="10,2,10,3" BorderThickness="1"
             HorizontalAlignment="Left" VerticalAlignment="Center"
-            Background="{DynamicResource DeskBrush}"
+            Background="{DynamicResource Surface2Brush}"
             BorderBrush="{DynamicResource BorderBrush}">
       <TextBlock x:Name="Word" FontSize="11" FontWeight="SemiBold"
                  Foreground="{DynamicResource TextMutedBrush}"
@@ -545,7 +545,7 @@
     </Border>
     <DataTemplate.Triggers>
       <DataTrigger Binding="{Binding Active}" Value="False">
-        <Setter TargetName="Chip" Property="Background" Value="{DynamicResource DeskBrush}"/>
+        <Setter TargetName="Chip" Property="Background" Value="{DynamicResource Surface2Brush}"/>
         <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
         <Setter TargetName="Word" Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
         <Setter TargetName="Word" Property="Text" Value="Inactive"/>

@@ -414,6 +414,87 @@ Check("SALES-001 a complete line has no error", line.Error is null, line.Error);
         Check("MEMO - an older file without a date still reads", System.Text.Json.JsonSerializer
             .Deserialize<DiamondDesktop.Data.EntryStore.StoredLine>("{\"LineKey\":\"" + Guid.NewGuid() + "\",\"GrossWeightCt\":1,\"SelectionCt\":1,\"PricePerCt\":1,\"ExRate\":1,\"Less1Pct\":0,\"Less2Pct\":0}")?.DealDate is null);
     }
+    // Memo entry (Dec 2026): the memo list on disk, the print it starts from, and the printed page.
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"memo-test-{Guid.NewGuid():N}.json");
+        Environment.SetEnvironmentVariable("SOLITAIREDESK_MEMO", file);
+        try
+        {
+            var k1 = Guid.NewGuid(); var k2 = Guid.NewGuid();
+            var memo = new DiamondDesktop.MemoEntry(Guid.NewGuid(), DiamondDesktop.MemoStore.NextNo(),
+                new DateTime(2026, 12, 1), 7, "KALPESH VALANI", null, null,
+                [new(k1, 1, 2, "NO II", "0.2", "II", "MIX", 0.39m, 1000m, 1m, "r1"),
+                 new(k2, 1, 3, "MIX", "+11", null, null, 1.5m, 200m, 2m, null)]);
+            DiamondDesktop.MemoStore.Save(memo);
+            var back = DiamondDesktop.MemoStore.Load().Single();
+            Check("MEMO ENTRY - a saved memo reads back with both lines", back.ClientRef == memo.ClientRef && back.Lines.Count == 2 && back.MemoNo == "MEMO-0001");
+            Check("MEMO ENTRY - the next memo gets the next number", DiamondDesktop.MemoStore.NextNo() == 2);
+            Check("MEMO ENTRY - amount is carats x price x ex rate", back.Lines[1].Amount == 600m);
+            var p = DiamondDesktop.MemoStore.DefaultPrint(back) with { Pan = "AFBPV9328N", By = "HARESH BHAI" };
+            Check("MEMO ENTRY - the print starts from the memo: buyer, date, its own lines",
+                p.To == "KALPESH VALANI" && p.Date == new DateTime(2026, 12, 1) && p.Lines.Count == 2
+                && DiamondDesktop.MemoStore.Description(p.Lines[0]) == "II MIX" && p.Lines[0].WeightCt == 0.39m);
+            Check("MEMO ENTRY - a memo saved before print adjustments existed still reads",
+                System.Text.Json.JsonSerializer.Deserialize<DiamondDesktop.MemoEntry>(
+                    System.Text.Json.JsonSerializer.Serialize(back).TrimEnd('}') + ",\"Print\":{\"To\":\"x\"}}")?.Adjusted is null);
+            {
+                // Edit one row: only that row changes; the other keeps its place and figures.
+                var shown = memo with { Lines = [memo.Lines[1]] };
+                var edited = shown with { BuyerName = "NEW", Lines = [memo.Lines[1] with { WeightCt = 9m }] };
+                var merged = DiamondDesktop.MemoDialog.Merge(memo, shown, edited);
+                Check("MEMO ENTRY - editing one row keeps the other row as it was, in its place",
+                    merged.Lines.Count == 2 && merged.Lines[0] == memo.Lines[0]
+                    && merged.Lines[1].LineKey == k2 && merged.Lines[1].WeightCt == 9m && merged.BuyerName == "NEW");
+            }
+            DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k1);
+            Check("MEMO ENTRY - deleting a line keeps the rest of the memo", DiamondDesktop.MemoStore.Load().Single().Lines.Single().LineKey == k2);
+            DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k2);
+            Check("MEMO ENTRY - deleting the last line removes the memo", DiamondDesktop.MemoStore.Load().Count == 0);
+            Check("MEMO ENTRY - numbers keep counting after a delete", DiamondDesktop.MemoStore.NextNo() == 2);
+
+            string? text = null, err = null, grouped = null;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    var doc = DiamondDesktop.Reports.BuildMemo(p);
+                    text = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text;
+                    // two lines of one grade, two sizes: one printed row
+                    var same = p with { Lines = [p.Lines[0], p.Lines[0] with { SizeCode = "+11", WeightCt = 0.61m, PricePerCt = 500m, Remark = "r2" }] };
+                    var d2 = DiamondDesktop.Reports.BuildMemo(same);
+                    grouped = new System.Windows.Documents.TextRange(d2.ContentStart, d2.ContentEnd).Text;
+                }
+                catch (Exception ex) { err = ex.Message; }
+            });
+            t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
+            Check("MEMO ENTRY - one grade prints as one row: carats summed, price averaged, sizes and remarks listed",
+                grouped is not null && grouped.Contains("1	II	II	1/5, +11	MIX	1.000	695.000	r1, r2")
+                && grouped.Contains("Taxable value : 695.00 $"), grouped);
+            {
+                static DiamondDesktop.MemoItem L(string g, string z) => new(Guid.NewGuid(), 1, 1, g, z, null, null, 1m, 1m, 1m, null);
+                var shot = DiamondDesktop.Reports.MemoPrintRows([L("1MB", "-6.5"), L("II", "+11"), L("1MB", "+6.5"), L("OW", "+11")]);
+                Check("MEMO ENTRY - same grade or same size print as one row (1MB -6.5/+6.5; II and OW +11)",
+                    shot.Count == 2 && shot[0].Count == 2 && shot[0].All(l => l.GradeCode == "1MB")
+                    && shot[1].Count == 2 && shot[1].All(l => l.SizeCode == "+11"));
+                var chain = DiamondDesktop.Reports.MemoPrintRows([L("1MB", "-6.5"), L("II", "+11"), L("II", "-6.5"), L("OW", "+2")]);
+                Check("MEMO ENTRY - rows joined through each other become one; an unrelated line stays its own",
+                    chain.Count == 2 && chain[0].Count == 3 && chain[1].Single().GradeCode == "OW");
+            }
+            Check("MEMO ENTRY - no letterhead and no footer on the printed memo (the pad has them)",
+                err is null && text is not null
+                && !new[] { "PRIYA GEMS", "Tel.", "GSTIN", "HSN CODE", "Received the above", "Authorised" }.Any(text.Contains), text);
+            Check("MEMO ENTRY - the printed memo carries the pad's fields and the taxable value",
+                err is null && text is not null
+                && !text.Contains("Seal No") && !text.Contains("Shape") && new[] { "To :", "PAN :", "Through :", "Description", "On Behalf Of :", "Grade", "Ask Pri $",
+                           "KALPESH VALANI", "AFBPV9328N", "HARESH BHAI", "01-12-2026", "II", "1/5", "MIX", "0.390", "1,000.000", "Taxable value : 690.00 $" }
+                   .All(text.Contains), err ?? text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SOLITAIREDESK_MEMO", null);
+            try { File.Delete(file); } catch { }
+        }
+    }
     // Imported sales (Nov 2026): shown in the table, never part of the entry.
     {
         var e = new DiamondDesktop.InvoiceEntry();
@@ -1377,35 +1458,14 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
         Vis(new List<int>(), "Invert").Equals(System.Windows.Visibility.Collapsed));
 }
 
-// ── Short money · K / M / B ────────────────────────────────────────────────
-// Display formatting only. It is checked here, next to the calculations, because the one thing it
-// must never do is change a figure — a bad boundary would misreport money on every screen at once.
+// ── Money · always the full figure (Dec 2026) ────────────────────────────────
+// The K / M / B short form is retired: every amount reads in full on every page.
 {
     string S(decimal v) => DiamondDesktop.Money.Short(v);
-
-    Check("MONEY · under a thousand is left alone", S(999.5m) == "999.50", S(999.5m));
-    Check("MONEY · a thousand is the first K", S(1_000m) == "1.00 K", S(1_000m));
-    Check("MONEY · 125,000 reads as K", S(125_000m) == "125.00 K", S(125_000m));
-    Check("MONEY · a million is the first M", S(1_000_000m) == "1.00 M", S(1_000_000m));
-    Check("MONEY · 12,500,000 reads as M", S(12_500_000m) == "12.50 M", S(12_500_000m));
-    Check("MONEY · a billion is the first B", S(1_000_000_000m) == "1.00 B", S(1_000_000_000m));
-    Check("MONEY · 1.25 billion reads as B", S(1_250_000_000m) == "1.25 B", S(1_250_000_000m));
-
-    // A hair under each boundary must not round up into the next unit and read 1000 of it.
-    Check("MONEY · 999,999 stays in K", S(999_999m).EndsWith(" K"), S(999_999m));
-    Check("MONEY · 999,999,999 stays in M", S(999_999_999m).EndsWith(" M"), S(999_999_999m));
-
-    Check("MONEY · negatives keep their sign", S(-2_500_000m) == "-2.50 M", S(-2_500_000m));
-    Check("MONEY · zero is not shortened", S(0m) == "0.00", S(0m));
+    foreach (var v in new[] { 999.5m, 1_000m, 125_000m, 12_500_000m, 1_250_000_000m, -2_500_000m, 0m })
+        Check($"MONEY · {v} reads in full", S(v) == DiamondDesktop.Money.Exact(v) && !S(v).EndsWith(" K")
+              && !S(v).EndsWith(" M") && !S(v).EndsWith(" B"), S(v));
     Check("MONEY · nothing at all reads as a dash", DiamondDesktop.Money.Short((decimal?)null) == "—");
-
-    // The quotient uses invariant grouping, not the machine's: the app runs under en-IN, and a
-    // lakh-grouped quotient beside a "B" suffix would be two numbering systems in one figure.
-    Check("MONEY · a huge figure groups in threes",
-        S(2_002_075_466_700_000_000m) == "2,002,075,466.70 B", S(2_002_075_466_700_000_000m));
-
-    // The whole point: the formatter is told a decimal and hands back text. Nothing it does can
-    // reach the value a grid sorts on, a filter matches against, or an export writes.
     decimal original = 12_345_678.90m;
     _ = S(original);
     Check("MONEY · formatting does not touch the value", original == 12_345_678.90m);
@@ -1432,12 +1492,6 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     DiamondDesktop.Data.Policy.Apply(Config(("money_precision", "9")));
     Check("SET-1 money_precision is clamped to the 2 the schema stores",
         DiamondDesktop.Data.Policy.MoneyPrecision == 2);
-
-    // The short form keeps 2 decimals whatever the setting says — at precision 0 "1.25 B" would
-    // otherwise collapse to "1 B" and lose a quarter of a billion rupees.
-    DiamondDesktop.Data.Policy.Apply(Config(("money_precision", "0")));
-    Check("SET-1 the short form still carries 2 decimals",
-        DiamondDesktop.Money.Short(1_250_000_000m) == "1.25 B", DiamondDesktop.Money.Short(1_250_000_000m));
 
     // The rounding boundary is NOT the display setting. Amounts are computed and stored at 2 dp
     // (BR-ROUND-6) no matter what the screen shows.

@@ -56,7 +56,6 @@ public partial class AddSaleDialog : Window
         // date is still one click away in the box.
         _deal.SetInvoiceDate(DateTime.Today);
         if (_editing) _deal.TakeDealFrom(editing![0]);
-        MainWindow.BlockPastDates(DealDate, _deal.DealDate);    // past days greyed out (Nov 2026)
         DealFields.DataContext = _deal;
 
         // Filled from code, as every picker in this app is: PickerSearch wraps a local ItemsSource.
@@ -189,8 +188,6 @@ public partial class AddSaleDialog : Window
 
     private string? Problem()
     {
-        if (_deal.DealDate.Date < DateTime.Today)
-        { DealDate.Focus(); return $"The date {_deal.DealDate:dd-MM-yyyy} is in the past. Choose today or a later date."; }
         if (_deal.DealBuyer is null) { BuyerBox.Focus(); return "Pick a buyer. Every line has to say who it is sold to."; }
         if (_deal.DealTermsDays is < 0 or > 365) { TermsBox.Focus(); return "Terms must be between 0 and 365 days."; }
         if (_deal.DealBrokerPct is < 0 or > 100) { PctBox.Focus(); return "Broker % must be between 0 and 100."; }
@@ -305,7 +302,7 @@ public partial class AddSaleDialog : Window
     /// A date typed by hand that is past, or not a date at all: said in the window, not swallowed.
     private void DealDate_Invalid(object? sender, DatePickerDateValidationErrorEventArgs e)
     {
-        ErrorText.Text = $"\"{e.Text}\" cannot be used as the date: choose today or a later date.";
+        ErrorText.Text = $"\"{e.Text}\" is not a date. Use dd-mm-yyyy, or pick it from the calendar.";
         ErrorBox.Visibility = Visibility.Visible;
         e.ThrowException = false;
     }

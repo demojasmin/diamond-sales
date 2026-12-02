@@ -494,7 +494,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private void RemoveLine_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not SaleLine line) return;
-        if (line.IsConfirmedSale) { HideImported(line); return; }
+        if (line.IsConfirmedSale) { _ = RemoveConfirmedAsync(line); return; }
 
         // Only asked when there is typing to lose. Clearing a row that is entirely empty is not a
         // decision worth interrupting for, and now that Remove is on every row it is the commonest
@@ -1244,36 +1244,10 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         var rows = await Read(Repo.PostedSalesLinesAsync);
         if (rows is null) return;
 
-        var buyers = _invoice.Buyers.ToDictionary(b => b.Id);
         var invoices = (_invoices ?? []).ToDictionary(i => i.InvoiceId);
-        var lines = new List<SaleLine>(rows.Count);
-        foreach (var r in rows.Where(r => !_hiddenConfirmed.Contains(r.LineId)))
-        {
-            invoices.TryGetValue(r.InvoiceId, out var inv);
-            var line = new SaleLine
-            {
-                IsPosted = true,
-                IsImported = Repo.IsImported(r.InvoiceNo),
-                SourceInvoiceNo = r.InvoiceNo,
-                SourceLineId = r.LineId,
-                Grade = Catalogue.Grades.FirstOrDefault(g => g.GradeId == r.GradeId),
-                Size = Catalogue.AllSizes.FirstOrDefault(z => z.SizeId == r.SizeId),
-                GrossWeightCt = r.GrossWeightCt,
-                SelectionCt = r.SelectionCt,
-                PricePerCt = r.PricePerCt,
-                ExRate = r.ExRate == 0 ? 1 : r.ExRate,
-                Less1Pct = r.Less1Pct,
-                Less2Pct = r.Less2Pct,
-                Remark = r.Remark,
-                DealBuyer = buyers.GetValueOrDefault(r.BuyerId)
-                            ?? new PartyRef(r.BuyerId, inv?.BuyerName ?? "Imported buyer"),
-                DealBrokerPct = r.BrokerPct,
-                DealDocType = inv?.DocType ?? "BILL",
-            };
-            line.SetInvoiceDate(r.InvoiceDate.ToDateTime(TimeOnly.MinValue));
-            line.UseStoredFigures(r.RejectionCt, r.Amount);
-            lines.Add(line);
-        }
+        var lines = rows.Where(r => !_hiddenConfirmed.Contains(r.LineId))
+                        .Select(r => ConfirmedLine(r, invoices.GetValueOrDefault(r.InvoiceId)))
+                        .ToList();
 
         _importedSales = lines;
         _invoice.SetConfirmedLines(lines);
@@ -1283,26 +1257,168 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     }
 
     /// <summary>
-    /// Remove on an imported (confirmed) sale: off THIS TABLE only, for this session. The sale is
-    /// not cancelled or deleted -- it stays on Invoices, Receivables and every report, and its stock
-    /// is untouched. Said before it happens.
+    /// One posted line as a confirmed row. The broker and terms come from its invoice (Dec 2026):
+    /// without them every confirmed row read "No broker", and an Edit saved from that would have
+    /// taken the broker off the invoice.
     /// </summary>
-    private void HideImported(SaleLine line)
+    private SaleLine ConfirmedLine(VSalesLine r, VInvoice? inv)
     {
-        if (!AppDialog.Confirm(this, title: "Remove from this table",
-                headline: $"Remove {line.SourceInvoiceNo} from this table?",
+        var line = new SaleLine
+        {
+            IsPosted = true,
+            IsImported = Repo.IsImported(r.InvoiceNo),
+            SourceInvoiceNo = r.InvoiceNo,
+            SourceInvoiceId = r.InvoiceId,
+            SourceLineId = r.LineId,
+            Grade = Catalogue.Grades.FirstOrDefault(g => g.GradeId == r.GradeId),
+            Size = Catalogue.AllSizes.FirstOrDefault(z => z.SizeId == r.SizeId),
+            GrossWeightCt = r.GrossWeightCt,
+            SelectionCt = r.SelectionCt,
+            PricePerCt = r.PricePerCt,
+            ExRate = r.ExRate == 0 ? 1 : r.ExRate,
+            Less1Pct = r.Less1Pct,
+            Less2Pct = r.Less2Pct,
+            Remark = r.Remark,
+            DealBuyer = _invoice.Buyers.FirstOrDefault(b => b.Id == r.BuyerId)
+                        ?? new PartyRef(r.BuyerId, inv?.BuyerName ?? "Imported buyer"),
+            DealBroker = inv?.BrokerId is { } brokerId
+                        ? _invoice.Brokers.FirstOrDefault(b => b.Id == brokerId) ?? new PartyRef(brokerId, inv.BrokerName ?? "Broker")
+                        : null,
+            DealBrokerPct = r.BrokerPct,
+            DealTermsDays = inv?.TermsDays ?? 0,
+            DealDocType = inv?.DocType ?? "BILL",
+        };
+        line.SetInvoiceDate(r.InvoiceDate.ToDateTime(TimeOnly.MinValue));
+        line.UseStoredFigures(r.RejectionCt, r.Amount);
+        return line;
+    }
+
+    private static DraftLine ToDraftLine(SaleLine l) =>
+        new(l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
+            l.PricePerCt, l.ExRate == 0 ? 1 : l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark);
+
+    private static DraftLine ToDraftLine(VSalesLine l) =>
+        new(l.GradeId, l.SizeId, l.GrossWeightCt, l.SelectionCt,
+            l.PricePerCt, l.ExRate == 0 ? 1 : l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark);
+
+    /// <summary>
+    /// Saves a change to a CONFIRMED sale from its row's Edit / Remark / Remove (Dec 2026), through
+    /// the same database steps Update invoice and Cancel invoice use: edit_posted_invoice gives the
+    /// stock back, rewrites the lines and posts them again in one transaction; no lines left means
+    /// cancel_invoice. No stock rule is new here. <paramref name="deal"/> is the edited header, or
+    /// null to keep the invoice's own. Returns true when the database took it.
+    /// </summary>
+    private async Task<bool> SaveConfirmedAsync(long invoiceId, IReadOnlyList<DraftLine> lines,
+                                                SaleLine? deal, string reason)
+    {
+        var inv = await Read(() => Repo.InvoiceAsync(invoiceId));
+        if (inv is null) { Refuse("That invoice could not be read. Press Refresh and try again."); return false; }
+        if (inv.Status != InvoiceStatus.POSTED)
+        { Refuse($"{inv.InvoiceNo} is {inv.Status.ToLowerInvariant()}, not confirmed. Press Refresh."); return false; }
+
+        string? failure;
+        if (lines.Count == 0)
+        {
+            failure = await Repo.CancelAsync(invoiceId, reason);
+        }
+        else
+        {
+            if (Catalogue.BaseCurrencyId == 0) { Say("No INR row in the currency table — an invoice cannot be priced without it"); return false; }
+            var draft = new DraftInvoice(
+                invoiceId, Guid.NewGuid(),
+                deal is null ? inv.InvoiceDate : DateOnly.FromDateTime(deal.DealDate),
+                deal?.DealBuyer?.Id ?? inv.BuyerId,
+                deal is null ? inv.BrokerId : deal.DealBroker is { IsNoBroker: false } b ? b.Id : null,
+                deal?.DealBrokerPct ?? inv.BrokerPct,
+                deal?.DealTermsDays ?? inv.TermsDays,
+                deal?.DealDocType ?? inv.DocType,
+                Catalogue.BaseCurrencyId, lines.ToList());
+            failure = (await Repo.EditPostedAsync(draft, reason)).Failure;
+        }
+
+        if (failure is not null)
+        {
+            AppDialog.Refused(this,
+                title: "Change refused",
+                headline: $"{inv.InvoiceNo} and its stock are exactly as they were",
+                subhead: inv.BuyerName,
+                facts: [],
+                listTitle: "What the database said",
+                bullets: [Friendly.Message(failure)],
+                note: "Nothing was written. The change is one transaction.");
+            Say(failure, popup: false);
+            return false;
+        }
+
+        await LoadInvoicesAsync();
+        await LoadImportedSalesAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// Remove on a CONFIRMED row, as on a Ready one (Dec 2026): the line comes off its invoice and
+    /// its stock goes back. The invoice's last line cancels the invoice. Asked first.
+    /// </summary>
+    private async Task RemoveConfirmedAsync(SaleLine line)
+    {
+        var current = await Read(() => Repo.LinesAsync(line.SourceInvoiceId));
+        if (current is null) return;
+        var rest = current.Where(l => l.LineId != line.SourceLineId).ToList();
+        string what = $"{line.Grade?.ShortName ?? "line"} · {line.GrossWeightCt:N2} ct";
+
+        if (!AppDialog.Confirm(this, title: "Remove line",
+                headline: $"Remove {what} from {line.SourceInvoiceNo}?",
                 subhead: line.DealBuyerName,
                 facts: [("Invoice", line.SourceInvoiceNo ?? "—"), ("Amount", Money.Exact(line.Amount))],
-                emphasis: "The sale stays confirmed. It is not cancelled or deleted, its stock is unchanged, and it is still on Invoices and every report.",
+                emphasis: rest.Count == 0
+                    ? "This is the invoice's only line, so the invoice is cancelled. Its stock goes back."
+                    : "The line comes off this confirmed invoice and its stock goes back.",
                 listTitle: null, bullets: null,
-                primaryText: "Remove from table", secondaryText: "Keep"))
+                primaryText: "Remove", secondaryText: "Keep"))
             return;
 
-        _importedSales?.Remove(line);
-        _hiddenConfirmed.Add(line.SourceLineId);
-        _invoice.SetConfirmedLines(_importedSales ?? []);
-        ShowProgressSummary();
-        Say($"{line.SourceInvoiceNo} removed from this table — the sale itself is unchanged", ok: true, popup: false);
+        if (await SaveConfirmedAsync(line.SourceInvoiceId, rest.Select(ToDraftLine).ToList(), null,
+                                     $"Line removed from Sales entry ({what})"))
+            Say(rest.Count == 0 ? $"{line.SourceInvoiceNo} cancelled · stock returned"
+                                : $"Line removed from {line.SourceInvoiceNo} · stock returned", ok: true);
+    }
+
+    /// <summary>
+    /// Edit on a CONFIRMED row (Dec 2026): the whole invoice in the Edit sale window, as on a Ready
+    /// row, read fresh from the database so a row hidden from this table is not lost. Save rewrites
+    /// the invoice and its stock in one step. No Save as Draft here: the sale is already posted.
+    /// </summary>
+    private async Task EditConfirmedAsync(SaleLine line)
+    {
+        var rows = await Read(() => Repo.LinesAsync(line.SourceInvoiceId));
+        var inv = await Read(() => Repo.InvoiceAsync(line.SourceInvoiceId));
+        if (rows is null || inv is null || rows.Count == 0)
+        { Refuse("That invoice could not be read. Press Refresh and try again."); return; }
+        var deal = rows.Select(r => ConfirmedLine(r, inv)).ToList();
+        if (deal.Any(l => l.Grade is null || l.Size is null))
+        { Refuse($"{inv.InvoiceNo} names a grade or size the catalogue no longer has. Restore it on Master data first."); return; }
+
+        var dialog = new AddSaleDialog(_invoice, _ => { }, null, deal,
+                                       title: $"Edit confirmed sale · {inv.InvoiceNo}", primaryText: "Save changes")
+                     { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.EditResult is not { Count: > 0 } result) return;
+
+        if (await SaveConfirmedAsync(inv.InvoiceId, result.Select(r => ToDraftLine(r.Line)).ToList(),
+                                     result[0].Line, "Edited from Sales entry"))
+            Say($"{inv.InvoiceNo} updated · stock rewritten to match", ok: true);
+    }
+
+    /// Remark on a CONFIRMED row, saved onto that posted line (Dec 2026).
+    private async Task SaveConfirmedRemarkAsync(SaleLine line, string? remark)
+    {
+        var current = await Read(() => Repo.LinesAsync(line.SourceInvoiceId));
+        if (current is null) return;
+        var lines = current.Select(l => l.LineId == line.SourceLineId
+                                        ? ToDraftLine(l) with { Remark = remark }
+                                        : ToDraftLine(l)).ToList();
+        if (await SaveConfirmedAsync(line.SourceInvoiceId, lines, null, "Remark changed from Sales entry"))
+            Say(remark is null ? "Remark removed" : "Remark saved", ok: true, popup: false);
     }
 
     /// An imported row is read-only: no cell of it ever goes into edit.
@@ -1355,7 +1471,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// </summary>
     private void EditSale_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not SaleLine line || line.IsConfirmedSale) return;
+        if ((sender as FrameworkElement)?.Tag is not SaleLine line) return;
+        if (line.IsConfirmedSale) { _ = EditConfirmedAsync(line); return; }
         if (line.IsBlank) { AddLine_Click(sender, e); return; }
         Grid.CommitEdit();
 
@@ -1557,6 +1674,16 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// The Print memo icon on an Invoices row.
     private async void PrintInvoiceRow_Click(object sender, RoutedEventArgs e)
     {
+        if ((sender as FrameworkElement)?.Tag is VInvoice inv) await PrintInvoiceAsync(inv);
+    }
+
+    /// The mouse press on that icon prints straight away and is marked handled, so the row is NOT
+    /// selected. Selecting it opened the drawer, the grid narrowed, the icon slid out from under
+    /// the pointer before the button released, and the Click never came: sometimes a print,
+    /// sometimes only the drawer (Dec 2026). Keyboard Enter/Space still go through Click.
+    private async void PrintInvoiceRow_Down(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
         if ((sender as FrameworkElement)?.Tag is VInvoice inv) await PrintInvoiceAsync(inv);
     }
 
@@ -2776,6 +2903,13 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
     private async void Post_Click(object sender, RoutedEventArgs e)
     {
+        // A confirmed row's own Confirm: it is posted already, so nothing to post again (Dec 2026).
+        if ((sender as FrameworkElement)?.Tag is SaleLine { IsConfirmedSale: true } alreadyPosted)
+        {
+            Say($"{alreadyPosted.SourceInvoiceNo} is already confirmed — nothing more to confirm", ok: true);
+            return;
+        }
+
         // A posted invoice on this screen is a correction, not a post. One call, one transaction.
         if (CorrectingPosted)
         {
@@ -3425,7 +3559,6 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         draft.PropertyChanged += DraftFigure_Changed;
         DealDatePicker.BlackoutDates.Clear();
         DealDraft = draft;
-        BlockPastDates(DealDatePicker, draft.DealDate);
 
         DealDrawerTitle.Text = $"Line #{_invoice.Lines.IndexOf(line) + 1} — Edit line";
         ShowDealProblem(null);
@@ -3474,31 +3607,19 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                     + $" \u00B7 {line.GrossWeightCt:N2} ct \u00B7 {line.DealBuyerName}"
                     + (line.SourceInvoiceNo is { } no ? $" \u00B7 {no}" : "");
 
-        // A confirmed sale's remark is shown, not changed: it is already posted.
-        var dialog = new RemarkDialog(line.Remark, what, readOnly: line.IsConfirmedSale) { Owner = this };
-        if (dialog.ShowDialog() != true || line.IsConfirmedSale) return;
+        // A confirmed sale's remark is saved onto its posted line (Dec 2026).
+        var dialog = new RemarkDialog(line.Remark, what) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
         if ((line.Remark ?? "") == (dialog.Remark ?? "")) return;
+        if (line.IsConfirmedSale) { _ = SaveConfirmedRemarkAsync(line, dialog.Remark); return; }
         line.Remark = dialog.Remark;          // the same property the table and Edit sale write
         Say(dialog.Remark is null ? "Remark removed" : "Remark saved", ok: true, popup: false);
     }
 
-    /// <summary>
-    /// Greys out every day before today in a date picker's calendar (Nov 2026: no past dates on a
-    /// sale). A line that already carries a past date keeps it visible -- WPF refuses a selected date
-    /// inside a blackout range -- and is refused on save instead, with the reason.
-    /// </summary>
-    public static void BlockPastDates(DatePicker picker, DateTime current)
-    {
-        picker.BlackoutDates.Clear();
-        var lastBlocked = (current.Date < DateTime.Today ? current.Date : DateTime.Today).AddDays(-1);
-        if (lastBlocked >= DateTime.MinValue.AddDays(1))
-            picker.BlackoutDates.Add(new CalendarDateRange(DateTime.MinValue, lastBlocked));
-    }
-
-    /// A date typed by hand that is past, or not a date at all.
+    /// A date typed by hand that is not a date. Past dates are allowed again (30 Nov 2026).
     private void DealDate_Invalid(object? sender, DatePickerDateValidationErrorEventArgs e)
     {
-        ShowDealProblem($"\"{e.Text}\" cannot be used: choose today or a later date.");
+        ShowDealProblem($"\"{e.Text}\" is not a date. Use dd-mm-yyyy, or pick it from the calendar.");
         e.ThrowException = false;
     }
 
@@ -3558,12 +3679,6 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         // Checked HERE as well as on the line, because a drawer that accepts a value and then
         // leaves a red row behind has explained nothing. Same rules, said where the field is.
-        if (draft.DealDate.Date < DateTime.Today)
-        {
-            ShowDealProblem($"The date {draft.DealDate:dd-MM-yyyy} is in the past. Choose today or a later date.");
-            DealDatePicker.Focus();
-            return;
-        }
         if (draft.DealBuyer is null)
         { ShowDealProblem("Pick a buyer. Every line has to say who it is sold to."); BuyerPicker.Focus(); return; }
         if (draft.DealTermsDays is < 0 or > 365)
@@ -4993,7 +5108,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         StockKpiReserved.Text = reserved.ToString("N4");
         StockKpiReservedNote.Text = (reserved == 0m
             ? "Nothing held by a sales entry"
-            : $"Held by sales entries across {Plural(matched.Count(r => r.ReservedCt > 0), "bucket")}")
+            : $"Held by sales entries and memos across {Plural(matched.Count(r => r.ReservedCt > 0), "bucket")}")
             + (filtered ? " · filtered" : "");
 
         StockKpiValue.Text = Money.Short(show.Sum(r => r.StockValue));
@@ -5049,7 +5164,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             title: "Reserved carats",
             headline: held.Count == 0
                 ? "Nothing is being held"
-                : $"{held.Sum(r => r.ReservedCt):N4} ct held by sales entries",
+                : $"{held.Sum(r => r.ReservedCt):N4} ct held by sales entries and memos",
             subhead: _kpiScope,
             facts: held.Count == 0 ? [] :
             [
@@ -11138,6 +11253,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private static readonly Dictionary<string, string> ScreenSubtitles = new()
     {
         ["Sales entry"] = "Keyboard-first invoice entry",
+        ["Memo entry"] = "Goods out on memo, held out of stock",
         ["Invoices"] = "Search, edit, post, receipts",
         ["Sales report"] = "Confirmed sales by line, buyer, grade and period",
         ["Receivables"] = "Ageing and collections",
@@ -11267,6 +11383,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                 _ = LoadConfirmedTodayAsync();
                 if (_importedSales is null) _ = LoadImportedSalesAsync();
                 break;
+            case "Memo entry": _ = LoadMemosAsync(); break;
             case "Invoices": LoadInvoices_Click(this, e); break;
             case "Sales report": _ = LoadSalesReportAsync(); break;
             case "Receivables": LoadReceivables_Click(this, e); break;

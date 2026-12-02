@@ -63,7 +63,7 @@
           <DataGridTextColumn Header="BUYER" Binding="{Binding Draft.BuyerName}" Width="1.6*"/>
           <DataGridTextColumn Header="LINES" Binding="{Binding Draft.LineCount}" Width="64" ElementStyle="{StaticResource Num}"/>
           <DataGridTextColumn Header="CARATS" Binding="{Binding Draft.CaratsSold, StringFormat=N2}" Width="80" ElementStyle="{StaticResource Num}"/>
-          <DataGridTextColumn Header="AMOUNT" Binding="{Binding Draft.AmountTotal, StringFormat=N2}" Width="110" ElementStyle="{StaticResource Num}"/>
+          <DataGridTextColumn Header="AMOUNT" Binding="{Binding Draft.AmountTotal, StringFormat=N2}" Width="140" ElementStyle="{StaticResource Num}"/>
           <DataGridTemplateColumn Header="ACTION" Width="70" CanUserResize="False">
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>

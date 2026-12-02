@@ -206,6 +206,9 @@
         <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
       </StackPanel>
       <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding}" Value="Memo entry">
+          <Setter TargetName="icon" Property="Data" Value="M5,3.5 h10 v14 h-10 z M8,2 h4 v3 h-4 z M7.5,9 h5 M7.5,12 h5 M7.5,15 h3"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding}" Value="Invoices">
           <Setter TargetName="icon" Property="Data" Value="M3,4.5 h14 M3,9 h14 M3,13.5 h14 M3,17.5 h8"/>
         </DataTrigger>
@@ -1201,11 +1204,12 @@
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
-              <!-- Edit: not on an imported (already confirmed) sale. -->
+              <!-- Edit: every row (Dec 2026). On a confirmed sale it edits that posted invoice. -->
               <Style x:Key="RowIconNotImported" TargetType="Button" BasedOn="{StaticResource RowIcon}">
+                <Setter Property="ToolTip" Value="Edit this sale"/>
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding IsConfirmedSale}" Value="True">
-                    <Setter Property="IsEnabled" Value="False"/>
+                    <Setter Property="ToolTip" Value="Edit this confirmed sale (updates the invoice and its stock)"/>
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
@@ -1353,8 +1357,8 @@
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
               <!-- ACTION (Nov 2026): Print memo first, then Remark, Edit, Remove and Confirm for THIS
-                   line. Same handlers as before; Tag is the line. A Confirmed row shows Print memo only
-                   (it prints that invoice). Confirm and Print light up on a Ready line. -->
+                   line. Same handlers as before; Tag is the line. A Confirmed row shows them all
+                   (Dec 2026); Print prints that invoice. Confirm and Print light up on a Ready line. -->
               <DataGridTemplateColumn Header="Action" Width="146" MinWidth="146" CanUserResize="False">
                 <DataGridTemplateColumn.CellStyle>
                   <Style TargetType="DataGridCell" BasedOn="{StaticResource AppCell}">
@@ -1369,16 +1373,10 @@
                               Style="{StaticResource RowIconPrint}">
                         <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconMemo}"/>
                       </Button>
+                      <!-- Every icon on every row, confirmed and imported too (Dec 2026), all enabled.
+                           On a confirmed sale Edit, Remark and Remove update that posted invoice and
+                           its stock; Confirm says it is already confirmed. -->
                       <StackPanel Orientation="Horizontal">
-                        <StackPanel.Style>
-                          <Style TargetType="StackPanel">
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding IsConfirmedSale}" Value="True">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </StackPanel.Style>
                         <Button Click="RemarkIcon_Click" Tag="{Binding}" ToolTipService.ShowOnDisabled="True"
                                 AutomationProperties.Name="Remark">
                           <Button.Style>
@@ -1396,20 +1394,40 @@
                           </Button.Style>
                           <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconRemark}"/>
                         </Button>
-                        <Button Click="EditSale_Click" Tag="{Binding}" ToolTip="Edit this sale"
+                        <Button Click="EditSale_Click" Tag="{Binding}"
                                 AutomationProperties.Name="Edit this sale" ToolTipService.ShowOnDisabled="True"
                                 Style="{StaticResource RowIconNotImported}">
                           <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconEdit}"/>
                         </Button>
-                        <Button Click="RemoveLine_Click" Tag="{Binding}" ToolTip="Remove this line"
+                        <Button Click="RemoveLine_Click" Tag="{Binding}"
                                 AutomationProperties.Name="Remove this line" ToolTipService.ShowOnDisabled="True"
-                                Style="{StaticResource RowIconNotNew}"
                                 Foreground="{DynamicResource DangerBrush}">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RowIconNotNew}">
+                              <Setter Property="ToolTip" Value="Remove this line"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsConfirmedSale}" Value="True">
+                                  <Setter Property="ToolTip" Value="Remove this line from the confirmed sale (its stock goes back)"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
                           <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconRemove}"/>
                         </Button>
-                        <Button Click="Post_Click" Tag="{Binding}" ToolTip="Confirm this line"
-                                AutomationProperties.Name="Confirm this line" ToolTipService.ShowOnDisabled="True"
-                                Style="{StaticResource RowIconReadyOnly}">
+                        <Button Click="Post_Click" Tag="{Binding}"
+                                AutomationProperties.Name="Confirm this line" ToolTipService.ShowOnDisabled="True">
+                          <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RowIconReadyOnly}">
+                              <Setter Property="ToolTip" Value="Confirm this line"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsConfirmedSale}" Value="True">
+                                  <Setter Property="IsEnabled" Value="True"/>
+                                  <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                  <Setter Property="ToolTip" Value="Already confirmed"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Button.Style>
                           <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconConfirm}"/>
                         </Button>
                       </StackPanel>
@@ -1498,7 +1516,7 @@
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
               <!-- ENTRY TYPE (Nov 2026): Imported Sale (MIG-, already confirmed) or Manually Added Sale. -->
-              <DataGridTemplateColumn Header="Entry Type" Width="118" MinWidth="118" CanUserResize="False">
+              <DataGridTemplateColumn Header="Entry Type" Width="150" MinWidth="150" CanUserResize="False">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding EntryType}" FontSize="11.5" VerticalAlignment="Center"
@@ -1616,7 +1634,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTextColumn Header="Wt ct" Width="80*" MinWidth="62" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="Wt ct" Width="90*" MinWidth="90" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding GrossWeightCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1634,7 +1652,7 @@
                   </Style>
                 </DataGridTextColumn.ElementStyle>
               </DataGridTextColumn>
-              <DataGridTextColumn Header="Sel ct" Width="88*" MinWidth="62" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="Sel ct" Width="90*" MinWidth="90" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding SelectionCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1644,7 +1662,7 @@
               </DataGridTextColumn>
               <!-- Read-only and never wider than "999.99", so it can afford the floor that the two
                    Less columns need. -->
-              <DataGridTextColumn Header="Rej ct" Width="80*" MinWidth="56" IsReadOnly="True" ElementStyle="{StaticResource Num}"
+              <DataGridTextColumn Header="Rej ct" Width="90*" MinWidth="90" IsReadOnly="True" ElementStyle="{StaticResource Num}"
                                   Binding="{Binding RejectionCt, StringFormat=N2, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1652,7 +1670,7 @@
                   </Style>
                 </DataGridTextColumn.HeaderStyle>
               </DataGridTextColumn>
-              <DataGridTextColumn Header="Price/ct" Width="128*" MinWidth="80" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="Price/ct" Width="128*" MinWidth="120" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding PricePerCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1666,7 +1684,7 @@
                   </Style>
                 </DataGridTextColumn.ElementStyle>
               </DataGridTextColumn>
-              <DataGridTextColumn Header="Ex" Width="66*" MinWidth="42" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="Ex" Width="66*" MinWidth="64" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding ExRate, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1677,7 +1695,7 @@
               <!-- 52*/46 gave the editor 13px of text room — one character — so a percentage like
                    12.5 scrolled out of sight as it was typed and the field looked dead. These two
                    hold the same shape of figure as Ex Rate and are sized to match it. -->
-              <DataGridTextColumn Header="L1 %" Width="62*" MinWidth="46" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="L1 %" Width="80*" MinWidth="80" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding Less1Pct, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1685,7 +1703,7 @@
                   </Style>
                 </DataGridTextColumn.HeaderStyle>
               </DataGridTextColumn>
-              <DataGridTextColumn Header="L2 %" Width="62*" MinWidth="46" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
+              <DataGridTextColumn Header="L2 %" Width="80*" MinWidth="80" ElementStyle="{StaticResource Num}" EditingElementStyle="{StaticResource NumEdit}"
                                   Binding="{Binding Less2Pct, UpdateSourceTrigger=LostFocus}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1693,7 +1711,7 @@
                   </Style>
                 </DataGridTextColumn.HeaderStyle>
               </DataGridTextColumn>
-              <DataGridTextColumn Header="Amount" Width="144*" MinWidth="90" IsReadOnly="True"
+              <DataGridTextColumn Header="Amount" Width="150*" MinWidth="150" IsReadOnly="True"
                                   Binding="{Binding Amount, StringFormat=N2, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}">
                 <DataGridTextColumn.HeaderStyle>
                   <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppNumericHeader}">
@@ -1733,7 +1751,7 @@
 
               <!-- THE DEAL, ONE COLUMN EACH (Nov 2026; was one "Deal Details" summary). Read-only here:
                    Edit opens the sale to change them. -->
-              <DataGridTemplateColumn Header="Date" Width="92" MinWidth="92" CanUserResize="True">
+              <DataGridTemplateColumn Header="Date" Width="100" MinWidth="100" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealDate, StringFormat=dd-MM-yyyy}" FontSize="12" VerticalAlignment="Center"
@@ -1741,7 +1759,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Buyer" Width="150*" MinWidth="150" CanUserResize="True">
+              <DataGridTemplateColumn Header="Buyer" Width="220*" MinWidth="220" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealBuyerName}" FontSize="12" VerticalAlignment="Center"
@@ -1763,7 +1781,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Broker" Width="120*" MinWidth="120" CanUserResize="True">
+              <DataGridTemplateColumn Header="Broker" Width="180*" MinWidth="180" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealBrokerName}" FontSize="12" VerticalAlignment="Center"
@@ -1771,7 +1789,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Broker %" Width="74" MinWidth="74" CanUserResize="True">
+              <DataGridTemplateColumn Header="Broker %" Width="96" MinWidth="96" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealBrokerPct, StringFormat=0.##}" FontSize="12" VerticalAlignment="Center"
@@ -1779,7 +1797,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Terms" Width="64" MinWidth="64" CanUserResize="True">
+              <DataGridTemplateColumn Header="Terms" Width="70" MinWidth="70" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealTermsDays, StringFormat={}{0} d}" FontSize="12" VerticalAlignment="Center"
@@ -1787,7 +1805,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Type" Width="96" MinWidth="96" CanUserResize="True">
+              <DataGridTemplateColumn Header="Type" Width="120" MinWidth="120" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealDocType}" FontSize="12" VerticalAlignment="Center"
@@ -1795,7 +1813,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Due Date" Width="92" MinWidth="92" CanUserResize="True">
+              <DataGridTemplateColumn Header="Due Date" Width="100" MinWidth="100" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealDueDate, StringFormat=dd-MM-yyyy}" FontSize="12" VerticalAlignment="Center"
@@ -2057,8 +2075,7 @@
                                 CalendarClosed="DatePicker_CalendarClosed"
                                 DateValidationError="DealDate_Invalid"
                                 AutomationProperties.Name="Invoice date for this line"/>
-                    <TextBlock Text="Today or later. Past dates are not allowed." FontSize="11" Margin="0,0,0,12"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
+                    <Border Height="12"/>
 
                     <TextBlock Text="BUYER *" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
                     <Grid Margin="0,0,0,12">
@@ -2146,6 +2163,156 @@
               </DockPanel>
             </Border>
           </Grid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- ══ MEMO ENTRY (Dec 2026) · goods out on memo ═══════════════════
+           Add memo holds the carats out of stock (the Sales entry's own reservation), Next opens
+           the print adjustment, Delete gives the carats back. The grid carries the Stock page's
+           headings for each memo line's bucket. -->
+      <TabItem Header="Memo entry">
+        <TabItem.Resources>
+          <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}"/>
+        </TabItem.Resources>
+        <DockPanel Margin="16,14,16,14">
+          <Border DockPanel.Dock="Top" Style="{StaticResource PageHeaderCard}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <ContentControl Grid.Column="0" Style="{StaticResource BrandMark}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Memo entry" Style="{StaticResource PageHeaderTitle}"/>
+                  <Border Style="{StaticResource DashChip}" Margin="10,0,0,0">
+                    <TextBlock x:Name="MemoChip" Style="{StaticResource DashChipText}" Text="No memos"/>
+                  </Border>
+                </StackPanel>
+                <TextBlock x:Name="MemoSummary" Style="{StaticResource DashSubheading}"
+                           Text="Goods out on memo, held out of stock until the memo is deleted"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Export CSV" Click="ExportMemo_Click"
+                        Style="{StaticResource DashButton}" Margin="0,0,8,0"/>
+                <Button x:Name="AddMemoButton" Click="AddMemo_Click" Style="{StaticResource PrimaryAction}"
+                        AutomationProperties.Name="Add memo">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource ActionIcon}" Data="{StaticResource IconAdd}"/>
+                    <TextBlock Text="Add memo" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- MEMO LINES, laid out as the Sales entry's Invoice lines table (Dec 2026): Action first,
+               then Status, the parcel, the figures, the remark and the deal. The stock columns
+               (Stock, Available, Reserved, Avg cost, Value) are the Stock page's for that bucket. -->
+          <Border Style="{StaticResource DashCard}">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Memo lines" Style="{StaticResource DashHeading}"/>
+                  <Border x:Name="MemoHoldChip" Style="{StaticResource DashChip}" Margin="10,0,0,0" Visibility="Collapsed"
+                          ToolTip="These carats are held out of available stock while the goods are out on memo. Delete a line to put its carats back.">
+                    <TextBlock x:Name="MemoHoldChipText" Style="{StaticResource DashChipText}"/>
+                  </Border>
+                </StackPanel>
+                <TextBlock x:Name="MemoCount" Style="{StaticResource DashSubheading}"
+                           Text="One row per memo line"/>
+                <TextBlock Style="{StaticResource DashSubheading}" TextWrapping="Wrap" Margin="0,4,0,0" Opacity="0.85"
+                           Text="Wt ct is held out of Available from the moment Next is pressed. Delete a line once the client has returned or bought the goods: its carats go back to stock."/>
+              </StackPanel>
+              <Grid>
+                <DataGrid x:Name="MemoGrid" IsReadOnly="True" CanUserSortColumns="False"
+                          ColumnHeaderHeight="40" HeadersVisibility="Column" GridLinesVisibility="None"
+                          RowHeight="NaN" MinRowHeight="42" SelectionUnit="FullRow"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          BorderThickness="0" Background="Transparent"
+                          AutomationProperties.Name="Memo lines">
+                  <DataGrid.Resources>
+                    <Style x:Key="MemoIcon" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                      <Setter Property="Width" Value="26"/>
+                      <Setter Property="Height" Value="26"/>
+                      <Setter Property="MinWidth" Value="0"/>
+                      <Setter Property="Padding" Value="0"/>
+                      <Setter Property="Margin" Value="1,0"/>
+                      <Setter Property="Cursor" Value="Hand"/>
+                      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                    </Style>
+                    <Style x:Key="MemoText" TargetType="TextBlock">
+                      <Setter Property="FontSize" Value="12"/>
+                      <Setter Property="VerticalAlignment" Value="Center"/>
+                      <Setter Property="TextWrapping" Value="Wrap"/>
+                    </Style>
+                  </DataGrid.Resources>
+                  <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Action" Width="76" MinWidth="76" CanUserResize="False">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Click="EditMemoRow_Click" Tag="{Binding}" Style="{StaticResource MemoIcon}"
+                                    ToolTip="Edit this memo (its carats held in stock follow the change)" AutomationProperties.Name="Edit this memo">
+                              <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconEdit}"/>
+                            </Button>
+                            <Button Click="DeleteMemoRow_Click" Tag="{Binding}" Style="{StaticResource MemoIcon}"
+                                    Foreground="{DynamicResource DangerBrush}"
+                                    ToolTip="Delete this memo line (its carats go back to stock)" AutomationProperties.Name="Delete this memo line">
+                              <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconRemove}"/>
+                            </Button>
+                          </StackPanel>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Status" Width="104" MinWidth="104" CanUserResize="False"
+                                            ClipboardContentBinding="{Binding MemoNo}">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <Border CornerRadius="9" Padding="7,1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Background="{DynamicResource AccentSoftBrush}" ToolTip="Out on memo: held out of stock">
+                            <TextBlock Text="On memo" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                          </Border>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Memo No" Binding="{Binding MemoNo}" Width="110" MinWidth="110" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Size" Binding="{Binding SizeShort}" Width="96*" MinWidth="96" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Size Description" Binding="{Binding SizeDescription}" Width="150*" MinWidth="140" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Grade" Binding="{Binding GradeShort}" Width="124*" MinWidth="124" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Grade Description" Binding="{Binding GradeDescription}" Width="150*" MinWidth="140" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Wt ct" Binding="{Binding MemoCt, StringFormat=N4}" Width="90*" MinWidth="96"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Price/ct" Binding="{Binding PricePerCt, StringFormat=N2}" Width="128*" MinWidth="120"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Ex" Binding="{Binding ExRate, StringFormat=0.####}" Width="66*" MinWidth="64"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=N2}" Width="150*" MinWidth="150"
+                                        FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTemplateColumn Header="Stock" Width="110" MinWidth="110"
+                                            ClipboardContentBinding="{Binding BalanceCt, Converter={StaticResource StockState}}"
+                                            CellTemplate="{StaticResource StockStatusBadge}"/>
+                    <DataGridTextColumn Header="Available ct" Binding="{Binding BalanceCt, StringFormat=N4}" Width="110*" MinWidth="120"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Reserved ct" Binding="{Binding ReservedCt, StringFormat=N4}" Width="110*" MinWidth="115"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Avg cost" Binding="{Binding AvgCost, Converter={StaticResource Money}}" Width="110*" MinWidth="120"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Value" Binding="{Binding StockValue, Converter={StaticResource Money}}" Width="130*" MinWidth="150"
+                                        ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Remark" Binding="{Binding Remark}" Width="200*" MinWidth="150" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Date" Binding="{Binding Date, StringFormat=dd-MM-yyyy}" Width="100" MinWidth="100" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Buyer" Binding="{Binding BuyerName}" Width="220*" MinWidth="220" FontWeight="SemiBold" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Broker" Binding="{Binding BrokerName}" Width="180*" MinWidth="180" ElementStyle="{StaticResource MemoText}"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock x:Name="MemoHint" Style="{StaticResource EmptyHint}"
+                           Visibility="{Binding ItemsSource, ElementName=MemoGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}"
+                           Text="No memos yet.&#10;Press Add memo to send goods out on memo."/>
+              </Grid>
+            </DockPanel>
+          </Border>
         </DockPanel>
       </TabItem>
 
@@ -2331,7 +2498,8 @@
                       <DataGridTemplateColumn Header="ACTION" Width="70" MinWidth="70" CanUserResize="False">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate>
-                            <Button Click="PrintInvoiceRow_Click" Tag="{Binding}" Style="{StaticResource GhostButton}"
+                            <Button Click="PrintInvoiceRow_Click" PreviewMouseLeftButtonDown="PrintInvoiceRow_Down"
+                                    Tag="{Binding}" Style="{StaticResource GhostButton}"
                                     Width="26" Height="26" MinWidth="0" Padding="0" Cursor="Hand"
                                     HorizontalAlignment="Left" Foreground="{DynamicResource AccentBrush}"
                                     ToolTip="Print memo for this invoice" AutomationProperties.Name="Print memo for this invoice">
@@ -2479,7 +2647,7 @@
                         <DataGridTextColumn Header="SEL" Width="Auto" MinWidth="52"
                                             Binding="{Binding SelectionCt, StringFormat=N2}"
                                             ElementStyle="{StaticResource Num}"/>
-                        <DataGridTextColumn Header="AMOUNT" Width="*" MinWidth="72"
+                        <DataGridTextColumn Header="AMOUNT" Width="*" MinWidth="140"
                                             Binding="{Binding Amount, Converter={StaticResource Money}}"
                                             ElementStyle="{StaticResource Num}"/>
                       </DataGrid.Columns>
@@ -3464,7 +3632,7 @@
                          missing, because nothing on this page named the hold that took it. -->
                     <TextBlock Style="{StaticResource DashSubheading}" TextWrapping="Wrap"
                                Margin="0,4,0,0" Opacity="0.85"
-                               Text="Available is what is left to sell: reserved carats are held by a sales entry from the moment its line is typed, until that sale is confirmed or the entry is moved back to stock."/>
+                               Text="Available is what is left to sell: reserved carats are held by a sales entry from the moment its line is typed, until that sale is confirmed or the entry is moved back to stock, and by a memo until it is deleted on Memo entry."/>
                   </StackPanel>
                   <!-- The action moved here with the list it acts on: it is the selected row's
                        ledger it loads, and it was sitting in a panel that said nothing until it
@@ -5609,7 +5777,7 @@
                     <!-- ScopedAmount, not AmountTotal: with a grade filter set this is that
                          grade's share of the invoice, so the column adds up to the tile above it.
                          Without one it is the invoice total, unchanged. -->
-                    <DataGridTextColumn Header="AMOUNT" Width="120"
+                    <DataGridTextColumn Header="AMOUNT" Width="140" MinWidth="140"
                                         Binding="{Binding ScopedAmount, Converter={StaticResource Money}}"
                                         ElementStyle="{StaticResource Num}"
                                         HeaderStyle="{StaticResource AppNumericHeader}"/>
