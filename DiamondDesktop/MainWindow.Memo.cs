@@ -5,35 +5,62 @@ namespace DiamondDesktop;
 
 /// <summary>
 /// Memo entry page (Dec 2026). See Memo.cs for how the carats are held and given back.
+///
+/// Lines of a memo that share a grade are one expandable row (the same grouping the
+/// printed memo uses); expanded, each line is its own row. Edit and Delete on a group row act on
+/// all its lines at once, on a line row on that line alone.
 /// </summary>
 public partial class MainWindow
 {
     private List<MemoRow> _memoRows = [];
+    private List<MemoEntry> _memos = [];
+    private Dictionary<(long, long), VStockPosition> _memoStock = [];
+    private readonly HashSet<string> _memoOpen = [];
 
     /// Reads the memos on this PC and the Stock page's figures for their buckets.
     private async Task LoadMemosAsync()
     {
-        var memos = MemoStore.Load();
-        List<VStockPosition>? stock = memos.Count == 0 ? [] : await Read(Repo.StockAsync);
-        var byBucket = (stock ?? []).ToDictionary(s => (s.GradeId, s.SizeId));
+        _memos = MemoStore.Load();
+        List<VStockPosition>? stock = _memos.Count == 0 ? [] : await Read(Repo.StockAsync);
+        _memoStock = (stock ?? []).ToDictionary(s => (s.GradeId, s.SizeId));
+        ShowMemoRows();
 
-        _memoRows = memos
-            .OrderByDescending(m => m.Date).ThenByDescending(m => m.No)
-            .SelectMany(m => m.Lines.Select(l => new MemoRow
-            {
-                Memo = m, Item = l, Bucket = byBucket.GetValueOrDefault((l.GradeId, l.SizeId)),
-            }))
-            .ToList();
-        MemoGrid.ItemsSource = _memoRows;
-
-        decimal held = _memoRows.Sum(r => r.MemoCt);
-        MemoChip.Text = memos.Count == 0 ? "No memos" : Plural(memos.Count, "memo");
-        MemoCount.Text = $"{Plural(_memoRows.Count, "line")} on {Plural(memos.Count, "memo")}";
+        int lines = _memos.Sum(m => m.Lines.Count);
+        decimal held = _memos.Sum(m => m.Lines.Sum(l => l.WeightCt));
+        decimal value = _memos.Sum(m => m.Lines.Sum(l => LineRow(m, l).StockValue));
+        MemoChip.Text = _memos.Count == 0 ? "No memos" : Plural(_memos.Count, "memo");
+        MemoCount.Text = $"{Plural(lines, "line")} on {Plural(_memos.Count, "memo")}";
         MemoHoldChipText.Text = $"{held:N4} ct held";
         MemoHoldChip.Visibility = held > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MemoSummary.Text = memos.Count == 0
+        MemoSummary.Text = _memos.Count == 0
             ? "Goods out on memo, held out of stock until the memo is deleted"
-            : $"{held:N4} ct out on {Plural(memos.Count, "memo")} · value at cost {Money.Exact(_memoRows.Sum(r => r.StockValue))}";
+            : $"{held:N4} ct out on {Plural(_memos.Count, "memo")} · value at cost {Money.Exact(value)}";
+    }
+
+    private MemoRow LineRow(MemoEntry m, MemoItem l, bool child = false) =>
+        new() { Memo = m, Item = l, IsChild = child, Bucket = _memoStock.GetValueOrDefault((l.GradeId, l.SizeId)) };
+
+    /// One row per memo (Dec 2026): every line of it under one arrow, collapsed until opened.
+    /// Edit and Delete on that row act on the whole memo.
+    private void ShowMemoRows()
+    {
+        var rows = new List<MemoRow>();
+        foreach (var m in _memos.OrderByDescending(m => m.Date).ThenByDescending(m => m.No))
+        {
+            string key = m.ClientRef.ToString();
+            bool open = _memoOpen.Contains(key);
+            rows.Add(new MemoRow { Memo = m, Items = m.Lines, Summary = MemoStore.GroupHead(m, m.Lines), IsOpen = open, GroupKey = key });
+            if (open) rows.AddRange(m.Lines.Select(l => LineRow(m, l, child: true)));
+        }
+        _memoRows = rows;
+        MemoGrid.ItemsSource = _memoRows;
+    }
+
+    private void ToggleMemo_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MemoRow { IsHead: true } row) return;
+        if (!_memoOpen.Remove(row.GroupKey)) _memoOpen.Add(row.GroupKey);
+        ShowMemoRows();
     }
 
     private async void AddMemo_Click(object sender, RoutedEventArgs e)
@@ -47,6 +74,7 @@ public partial class MainWindow
         await LoadMemosAsync();
     }
 
+    /// Edit memo on this row's lines: one line, or every line of the group.
     private async void EditMemoRow_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not MemoRow row) return;
@@ -54,7 +82,7 @@ public partial class MainWindow
         if (memo is null) { Refuse($"{row.MemoNo} is no longer on this PC — it may have been deleted"); await LoadMemosAsync(); return; }
 
         var dialog = new MemoDialog(_invoice.Buyers, _invoice.Brokers, memo, mode: MemoMode.Edit,
-                                    onlyLine: row.Item.LineKey) { Owner = this };
+                                    onlyLines: row.Lines.Select(l => l.LineKey).ToList()) { Owner = this };
         // Next saves the edit and moves on to its print adjustment; Cancel there keeps the edit.
         dialog.ShowDialog();
         if (dialog.Result is not { } saved) return;
@@ -62,31 +90,41 @@ public partial class MainWindow
         await LoadMemosAsync();
     }
 
+    /// Delete this row's lines: one line, or every line of the group. Each line's carats go back.
     private async void DeleteMemoRow_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not MemoRow row) return;
-        string bucket = $"{row.GradeShort} × {row.SizeShort}";
-        if (!AppDialog.Confirm(this, "Delete memo line",
-                $"Delete {bucket} · {row.MemoCt:N4} ct from {row.MemoNo}?",
-                $"{row.MemoCt:N4} ct go back to stock.",
-                [("Memo", row.MemoNo), ("Buyer", row.BuyerName), ("Bucket", bucket), ("Carats", $"{row.MemoCt:N4}")],
-                row.Memo.Lines.Count == 1 ? "This is the memo's only line, so the memo goes too." : null,
+        var lines = row.Lines;
+        decimal ct = lines.Sum(l => l.WeightCt);
+        string what = lines.Count == 1 ? $"{row.GradeShort} × {row.SizeShort}" : $"{lines.Count} lines ({row.GradeShort} · {row.SizeShort})";
+        bool wholeMemo = lines.Count == row.Memo.Lines.Count;
+        if (!AppDialog.Confirm(this, lines.Count == 1 ? "Delete memo line" : "Delete memo lines",
+                $"Delete {what} · {ct:N4} ct from {row.MemoNo}?",
+                $"{ct:N4} ct go back to stock.",
+                [("Memo", row.MemoNo), ("Buyer", row.BuyerName), ("Size", row.SizeShort), ("Grade", row.GradeShort), ("Carats", $"{ct:N4}")],
+                wholeMemo ? "These are all the memo's lines, so the memo goes too." : null,
                 null, null, "Delete", "Keep"))
             return;
 
-        if (await Repo.ReleaseLineAsync(row.Memo.ClientRef, row.Item.LineKey) is { } refused)
+        int done = 0;
+        foreach (var l in lines)
         {
-            AppDialog.Refused(this, "Memo line not deleted", "The carats could not be given back to stock.",
-                              refused, [], null, null, "Nothing was changed. Try again.");
-            return;
+            if (await Repo.ReleaseLineAsync(row.Memo.ClientRef, l.LineKey) is { } refused)
+            {
+                AppDialog.Refused(this, "Memo line not deleted", "The carats could not be given back to stock.",
+                                  refused, [], null, null,
+                                  done == 0 ? "Nothing was changed. Try again." : $"{done} of {lines.Count} line(s) were deleted before this. Try again for the rest.");
+                break;
+            }
+            try { MemoStore.RemoveLine(row.Memo.ClientRef, l.LineKey); done++; }
+            catch (Exception ex)
+            {
+                Refuse($"The carats went back to stock, but the memo list on this PC could not be updated — {ex.Message}");
+                break;
+            }
         }
-
-        try { MemoStore.RemoveLine(row.Memo.ClientRef, row.Item.LineKey); }
-        catch (Exception ex)
-        {
-            Refuse($"The carats went back to stock, but the memo list on this PC could not be updated — {ex.Message}");
-        }
-        Say($"{bucket} · {row.MemoCt:N4} ct returned to stock from {row.MemoNo}", ok: true);
+        if (done > 0)
+            Say($"{done} line(s) · {lines.Take(done).Sum(l => l.WeightCt):N4} ct returned to stock from {row.MemoNo}", ok: true);
         await LoadMemosAsync();
     }
 

@@ -102,6 +102,11 @@ public static class NumericInput
 
             if (separator.Length == 1 && c == separator[0] && ++separators <= 1) continue;
 
+            // A cell shows its figure as "1,000.00" (StringFormat=N2); refusing the comma made every
+            // key refused in a price of 1,000 or more (Dec 2026). Parsing ignores it.
+            string group = CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+            if (group.Length == 1 && c == group[0] && separators == 0) continue;
+
             return false;
         }
 

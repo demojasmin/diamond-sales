@@ -1214,9 +1214,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         string reason = line.StatusReason ?? "";
         int column = Col(line.MissingSize ? "Size"
                    : line.MissingGrade ? "Grade"
-                   : line.MissingWeight || reason.Contains("Weight") ? "Wt ct"
-                   : reason.Contains("Selection") || reason.Contains("selection") ? "Sel ct"
-                   : reason.Contains("Price") ? "Price/ct"
+                   : line.MissingWeight || reason.Contains("Weight") ? "Weight ct"
+                   : reason.Contains("Selection") || reason.Contains("selection") ? "Selection"
+                   : reason.Contains("Price") ? "Price"
                    : "Size");
         if (!_invoice.FilteredLines.Contains(line)) _invoice.ClearFilters();
         int at = _invoice.FilteredLines.ToList().IndexOf(line);
@@ -3987,15 +3987,11 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         if (!decimal.TryParse(ReceiptAmount.Text, out decimal amount) || amount <= 0)
         { Field(ReceiptAmount, "Enter a receipt amount"); return; }
 
-        // Nothing may be received beyond what is owed. Without this the outstanding goes negative,
-        // and the Dashboard then disagrees with the Invoices page: dashboard_summary floors each
-        // invoice at zero while the page sums the raw figure, so an over-receipt shows up as a
-        // discrepancy between two screens rather than as the data error it is.
-        if (amount > invoice.Outstanding)
+        // Paying more than is owed is allowed (Dec 2026): the outstanding goes negative and shows
+        // as a credit. A settled invoice still takes nothing more.
+        if (invoice.Outstanding <= 0)
         {
-            Say(invoice.Outstanding <= 0
-                ? $"{invoice.InvoiceNo} is already settled — nothing is outstanding"
-                : $"That is more than is owed. {invoice.InvoiceNo} has {invoice.Outstanding:N2} outstanding");
+            Say($"{invoice.InvoiceNo} is already settled — nothing is outstanding");
             ReceiptAmount.Focus();
             ReceiptAmount.SelectAll();
             return;
@@ -4297,8 +4293,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                               System.Globalization.CultureInfo.InvariantCulture, out var amount) || amount <= 0)
             return "Enter the amount received (more than 0).";
         if (outstanding <= 0) return $"{invoiceNo} is already paid. Nothing is outstanding.";
-        if (amount > outstanding)
-            return $"That is more than is owed. {invoiceNo} has {outstanding:N2} outstanding.";
+        // More than is owed is allowed (Dec 2026): the remainder shows as a negative outstanding.
         return null;
     }
 
@@ -9026,6 +9021,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             // Zeroed, not left as they were. A band still reading 145 ct over an empty sheet is a
             // figure describing a set that is no longer on screen, which is worse than a dash.
             ReportTotalStock.Text = ReportSales.Text = ReportOnHand.Text = "0.00 ct";
+            ReportTotalStockAvg.Text = ReportSalesAvg.Text = ReportOnHandAvg.Text = "—";
             ReportSalesNote.Text = "Nothing sold from these buckets";
             ReportBandScope.Text = "";
             return;
@@ -9491,13 +9487,25 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // sieves narrows all three figures together.
         var shownGrades = grades.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var shownSizes = sizes.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        decimal soldCt = _sales
+        var sold = _sales
             .Where(m => shownGrades.Contains(m.GradeCode) && shownSizes.Contains(m.SizeCode))
-            .Sum(m => m.WeightCt);
+            .ToList();
+        decimal soldCt = sold.Sum(m => m.WeightCt);
+
+        // Average = price per carat weighted by carats (Dec 2026). On hand uses the sheet's own rates,
+        // Sales the price each line sold at (unpriced sales left out of the average), and Total the
+        // two together, the same way Total is on hand plus sales.
+        var priced = sold.Where(m => m.PricePerCt is not null).ToList();
+        decimal pricedCt = priced.Sum(m => m.WeightCt);
+        decimal soldValue = priced.Sum(m => m.WeightCt * m.PricePerCt!.Value);
+        static string Avg(decimal value, decimal ct) => ct == 0m ? "—" : $"{value / ct:N0} /ct";
 
         ReportOnHand.Text = $"{grandWeight:N2} ct";
         ReportSales.Text = $"{soldCt:N2} ct";
         ReportTotalStock.Text = $"{grandWeight + soldCt:N2} ct";
+        ReportOnHandAvg.Text = Avg(grandValue, grandWeight);
+        ReportSalesAvg.Text = Avg(soldValue, pricedCt);
+        ReportTotalStockAvg.Text = Avg(grandValue + soldValue, grandWeight + pricedCt);
         ReportSalesNote.Text = soldCt == 0m ? "Nothing sold from these buckets"
                                             : "Carats sold to date";
         ReportBandScope.Text = $"{grades.Count} grade(s) × {sizes.Count} sieve(s)";
@@ -9699,6 +9707,13 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private static List<SizeBucket> ImportableSizes(List<SizeBucket> sizes) =>
         [.. sizes.Where(s => s.Active)];
 
+    /// Menu icon in the top bar (Dec 2026): hides or shows the left menu.
+    private void MenuToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (Tabs.Template.FindName("NavRail", Tabs) is FrameworkElement rail)
+            rail.Visibility = rail.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private async void ImportExcel_Click(object sender, RoutedEventArgs e)
     {
         _importedSales = null;          // the Sales entry reads the imported sales again (Nov 2026)
@@ -9889,6 +9904,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // entry picker and the dashboard's buyer filter keep the list loaded at startup, so a buyer
         // that now owns invoices cannot be chosen until the app is restarted.
         await LoadPartiesAsync();
+        if (SalesEntryTab.IsSelected) _ = LoadImportedSalesAsync();   // Import on Sales entry (Dec 2026)
 
         Say($"Imported {result.Invoices:N0} invoices · {result.Lines:N0} lines · " +
             $"{result.Receipts:N0} receipts", ok: true, popup: false);   // the import dialog said it
@@ -9904,7 +9920,20 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     // sheets, map different columns and replace different tables; the only thing they share is the
     // shape of the flow — check, confirm, write, report.
 
+    /// The stock imports live on the Stock page (Dec 2026): it is reloaded once one has finished.
     private async void ImportStock_Click(object sender, RoutedEventArgs e)
+    {
+        await ImportStockAsync();
+        LoadStock_Click(sender, e);
+    }
+
+    private async void ImportStockPdf_Click(object sender, RoutedEventArgs e)
+    {
+        await ImportStockPdfAsync();
+        LoadStock_Click(sender, e);
+    }
+
+    private async Task ImportStockAsync()
     {
         var picker = new Microsoft.Win32.OpenFileDialog
         {
@@ -10187,7 +10216,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     // the two a given file is turns out to be the office's answer rather than the file format's --
     // so neither importer decides it any more.
 
-    private async void ImportStockPdf_Click(object sender, RoutedEventArgs e)
+    private async Task ImportStockPdfAsync()
     {
         var picker = new Microsoft.Win32.OpenFileDialog
         {
@@ -11460,8 +11489,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
             _ when message.Contains("Size is required") => "Size",
             _ when message.Contains("does not use size") => "Size",
-            _ when message.Contains("Weight") => "Wt ct",
-            _ when message.Contains("Price") => "Price/ct",
+            _ when message.Contains("Weight") => "Weight ct",
+            _ when message.Contains("Price") => "Price",
             _ => "",
         };
 

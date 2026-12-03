@@ -2,14 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:DiamondDesktop"
-        Title="Add memo" Width="1180" Height="690" MinWidth="900" MinHeight="520"
+        Title="Add memo" Width="1180" Height="860" MinWidth="900" MinHeight="520" MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Icon="{StaticResource AppIcon}"
         ShowInTaskbar="False" WindowStyle="SingleBorderWindow"
         Background="{DynamicResource BgBrush}"
         TextElement.Foreground="{DynamicResource TextBrush}"
         TextElement.FontFamily="{StaticResource UiFont}"
-        TextElement.FontSize="13.5" TextOptions.TextFormattingMode="Ideal">
+        TextElement.FontSize="13.5" TextOptions.TextFormattingMode="Ideal"
+        PreviewMouseDown="Window_PreviewMouseDown">
 
   <!-- The Add sale window's layout and styles (Dec 2026), without Broker %, Terms, Type, Due Date,
        Selection, Rejection, Less 1 and Less 2, and with a description beside Size and Grade. -->
@@ -55,6 +56,35 @@
         </Trigger>
       </Style.Triggers>
     </Style>
+    <!-- Print adjustment (Dec 2026): a printed row's own row (IsHead) and its lines share the
+         table. LineOnly shows a part on lines only, HeadOnly on the printed row only. -->
+    <Style x:Key="LineOnly" TargetType="Grid">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsHead}" Value="True">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="HeadOnly" TargetType="Grid">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsHead}" Value="True">
+          <Setter Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <!-- Print adjustment (Dec 2026): Remark is typed on the printed row only, its lines leave it empty. -->
+    <Style x:Key="RemarkCell" TargetType="Grid">
+      <Style.Triggers>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsHead}" Value="False"/>
+            <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="Print"/>
+          </MultiDataTrigger.Conditions>
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </MultiDataTrigger>
+      </Style.Triggers>
+    </Style>
     <Style x:Key="ComboCell" TargetType="DataGridCell" BasedOn="{StaticResource AppCell}">
       <Setter Property="Padding" Value="4,0"/>
     </Style>
@@ -64,11 +94,6 @@
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="22,14">
       <DockPanel>
-        <StackPanel VerticalAlignment="Center">
-          <TextBlock x:Name="AddedText" FontWeight="SemiBold" Text="No line ready yet"/>
-          <TextBlock x:Name="FooterNote" Text="3 &#x00B7; Next holds these carats out of stock and opens the print adjustment."
-                     FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
-        </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button x:Name="CancelButton" Content="Cancel" Margin="0,0,10,0" IsCancel="True"
                   Style="{StaticResource SecondaryAction}" Click="Cancel_Click" VerticalAlignment="Center"/>
@@ -132,22 +157,18 @@
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="10"/>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="10"/>
-            <ColumnDefinition Width="*"/><ColumnDefinition Width="10"/>
             <ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
+          <!-- PAN removed on request (Dec 2026). -->
           <StackPanel Grid.Column="0">
-            <TextBlock Text="PAN" Style="{StaticResource Field}"/>
-            <TextBox x:Name="PanBox" Height="34" AutomationProperties.Name="PAN"/>
-          </StackPanel>
-          <StackPanel Grid.Column="2">
             <TextBlock Text="THROUGH" Style="{StaticResource Field}"/>
             <TextBox x:Name="ThroughBox" Height="34" AutomationProperties.Name="Through"/>
           </StackPanel>
-          <StackPanel Grid.Column="4">
+          <StackPanel Grid.Column="2">
             <TextBlock Text="ON BEHALF OF" Style="{StaticResource Field}"/>
             <TextBox x:Name="BehalfBox" Height="34" AutomationProperties.Name="On behalf of"/>
           </StackPanel>
-          <StackPanel Grid.Column="6">
+          <StackPanel Grid.Column="4">
             <TextBlock Text="BY" Style="{StaticResource Field}"/>
             <TextBox x:Name="ByBox" Height="34" AutomationProperties.Name="By"/>
           </StackPanel>
@@ -155,18 +176,15 @@
         </StackPanel>
         </Border>
 
-        <DockPanel Margin="0,18,0,8">
-          <Button x:Name="AddLineButton" DockPanel.Dock="Right" Click="AddLine_Click"
+        <DockPanel Margin="0,14,0,0" LastChildFill="False">
+          <!-- Add Line, above the table on the right (Dec 2026). -->
+          <Button x:Name="AddLineButton" DockPanel.Dock="Right" Click="AddLine_Click" VerticalAlignment="Bottom"
                   Style="{StaticResource DashButton}" AutomationProperties.Name="Add line">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource ActionIcon}" Data="{StaticResource IconAdd}"/>
               <TextBlock Text="Add Line" Margin="7,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
           </Button>
-          <TextBlock VerticalAlignment="Center" FontSize="12">
-            <Run Text="2 &#x00B7; LINES" FontWeight="SemiBold"/>
-            <Run Text="   one row per parcel: size, grade, carats, price/ct" Foreground="{DynamicResource TextMutedBrush}"/>
-          </TextBlock>
         </DockPanel>
       </StackPanel>
 
@@ -177,8 +195,10 @@
       </Border>
 
       <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-              CornerRadius="{StaticResource RadiusControl}" ClipToBounds="True">
+              CornerRadius="{StaticResource RadiusControl}" ClipToBounds="True" Margin="0,8,0,0">
         <DataGrid x:Name="LinesGrid" IsReadOnly="False" RowHeight="NaN" MinRowHeight="42"
+                  PreviewKeyDown="Lines_PreviewKeyDown"
+                  AllowDrop="True" PreviewDragEnter="Lines_DragOver" PreviewDragOver="Lines_DragOver" PreviewDrop="Lines_Drop"
                   CanUserAddRows="False" CanUserDeleteRows="False" SelectionUnit="Cell"
                   CanUserSortColumns="False" ColumnHeaderHeight="40" AutoGenerateColumns="False"
                   HeadersVisibility="Column" GridLinesVisibility="None"
@@ -189,25 +209,102 @@
               <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Cell_Down"/>
             </Style>
           </DataGrid.CellStyle>
+          <DataGrid.RowStyle>
+            <Style TargetType="DataGridRow" BasedOn="{StaticResource AppRow}">
+              <Style.Triggers>
+                <!-- Print adjustment: the lines under a printed row are white, hovered or not (Dec 2026). -->
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsHead}" Value="False"/>
+                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="Print"/>
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+                </MultiDataTrigger>
+                <DataTrigger Binding="{Binding IsHead}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource Surface2Brush}"/>
+                  <Setter Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </DataGrid.RowStyle>
           <DataGrid.Columns>
-            <DataGridTemplateColumn Header="Size" Width="96*" MinWidth="96" CellStyle="{StaticResource ComboCell}">
+            <!-- EXPAND: shows or hides a grouped row's lines (Add / Edit memo and the print adjustment). -->
+            <DataGridTemplateColumn Width="40" MinWidth="40" CanUserResize="False" IsReadOnly="True">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <ComboBox ItemsSource="{Binding AllowedSizes}" SelectedItem="{Binding Size, UpdateSourceTrigger=PropertyChanged}"
-                            ItemTemplate="{StaticResource SizeCodeTemplate}" ItemContainerStyle="{StaticResource SizeItemContainer}"
-                            Style="{StaticResource CellComboBox}" ui:FieldHint.Text="Size" AutomationProperties.Name="Size"/>
+                  <Grid>
+                  <Grid Style="{StaticResource HeadOnly}">
+                    <Button Click="ToggleGroup_Click" Tag="{Binding}" Style="{StaticResource GhostButton}"
+                            Width="26" Height="26" MinWidth="0" Padding="0" Cursor="Hand"
+                            ToolTip="Show or hide the lines in this printed row" AutomationProperties.Name="Show or hide lines">
+                      <Path Stretch="None" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path.Style>
+                          <Style TargetType="Path">
+                            <Setter Property="Data" Value="M 0,0 L 5,5 L 0,10"/>
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsOpen}" Value="True">
+                                <Setter Property="Data" Value="M 0,0 L 5,5 L 10,0"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Path.Style>
+                      </Path>
+                    </Button>
+                  </Grid>
+                  <!-- a line's drag handle: drop it on another row to move the line into that row -->
+                  <Grid Style="{StaticResource LineOnly}">
+                    <Border Width="26" Height="26" Background="Transparent" Cursor="SizeAll"
+                            PreviewMouseLeftButtonDown="DragHandle_Down" PreviewMouseMove="DragHandle_Move"
+                            ToolTip="Drag onto another row to move this line into it, or below the rows to print it on a row of its own"
+                            AutomationProperties.Name="Drag to move this line">
+                      <Path Data="M 0,0 H 10 M 0,4 H 10 M 0,8 H 10" StrokeThickness="1.6" StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" Stroke="{DynamicResource TextMutedBrush}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                  </Grid>
+                  </Grid>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn Header="Size Description" Width="240*" MinWidth="230">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <Grid Margin="2,0">
+                  <!-- on the printed row only: the lines under it leave it empty (Dec 2026) -->
+                  <Grid Margin="2,0" Style="{StaticResource HeadOnly}">
                     <TextBox Text="{Binding SizeDescription, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource CellTextBox}" MinHeight="28" Height="Auto" Margin="0,5"
                              TextWrapping="Wrap" AcceptsReturn="False" VerticalAlignment="Center"
                              VerticalContentAlignment="Center" AutomationProperties.Name="Size Description"/>
-                    <TextBlock Text="Add a description" Tag="{Binding SizeDescription}" Style="{StaticResource BoxHint}"/>
+                    <TextBlock Text="{Binding SizeDescriptionHint, FallbackValue='Add a description', TargetNullValue='Add a description'}" Tag="{Binding SizeDescription}" Style="{StaticResource BoxHint}"/>
+                  </Grid>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="Grade Description" Width="240*" MinWidth="230">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Grid Margin="2,0" Style="{StaticResource HeadOnly}">
+                    <TextBox Text="{Binding GradeDescription, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource CellTextBox}" MinHeight="28" Height="Auto" Margin="0,5"
+                             TextWrapping="Wrap" AcceptsReturn="False" VerticalAlignment="Center"
+                             VerticalContentAlignment="Center" AutomationProperties.Name="Grade Description"/>
+                    <TextBlock Text="{Binding GradeDescriptionHint, FallbackValue='Add a description', TargetNullValue='Add a description'}" Tag="{Binding GradeDescription}" Style="{StaticResource BoxHint}"/>
+                  </Grid>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="Size" Width="96*" MinWidth="96" CellStyle="{StaticResource ComboCell}">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Grid>
+                    <Grid Style="{StaticResource LineOnly}">
+                      <ComboBox ItemsSource="{Binding AllowedSizes}" SelectedItem="{Binding Size, UpdateSourceTrigger=PropertyChanged}"
+                                ItemTemplate="{StaticResource SizeCodeTemplate}" ItemContainerStyle="{StaticResource SizeItemContainer}"
+                                Style="{StaticResource CellComboBox}" ui:FieldHint.Text="Size" AutomationProperties.Name="Size"/>
+                    </Grid>
+                    <!-- the printed row: empty, no box (Dec 2026) -->
                   </Grid>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -215,22 +312,13 @@
             <DataGridTemplateColumn Header="Grade" Width="120*" MinWidth="112" CellStyle="{StaticResource ComboCell}">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <ComboBox ItemsSource="{Binding Source={x:Static ui:Catalogue.SellableGrades}}"
-                            SelectedItem="{Binding Grade, UpdateSourceTrigger=PropertyChanged}"
-                            ItemTemplate="{StaticResource GradeNameTemplate}" ItemContainerStyle="{StaticResource GradeItemContainer}"
-                            Style="{StaticResource CellComboBox}" ui:FieldHint.Text="Grade" AutomationProperties.Name="Grade"/>
-                </DataTemplate>
-              </DataGridTemplateColumn.CellTemplate>
-            </DataGridTemplateColumn>
-            <DataGridTemplateColumn Header="Grade Description" Width="240*" MinWidth="230">
-              <DataGridTemplateColumn.CellTemplate>
-                <DataTemplate>
-                  <Grid Margin="2,0">
-                    <TextBox Text="{Binding GradeDescription, UpdateSourceTrigger=PropertyChanged}"
-                             Style="{StaticResource CellTextBox}" MinHeight="28" Height="Auto" Margin="0,5"
-                             TextWrapping="Wrap" AcceptsReturn="False" VerticalAlignment="Center"
-                             VerticalContentAlignment="Center" AutomationProperties.Name="Grade Description"/>
-                    <TextBlock Text="Add a description" Tag="{Binding GradeDescription}" Style="{StaticResource BoxHint}"/>
+                  <Grid>
+                    <Grid Style="{StaticResource LineOnly}">
+                      <ComboBox ItemsSource="{Binding Source={x:Static ui:Catalogue.SellableGrades}}"
+                                SelectedItem="{Binding Grade, UpdateSourceTrigger=PropertyChanged}"
+                                ItemTemplate="{StaticResource GradeNameTemplate}" ItemContainerStyle="{StaticResource GradeItemContainer}"
+                                Style="{StaticResource CellComboBox}" ui:FieldHint.Text="Grade" AutomationProperties.Name="Grade"/>
+                    </Grid>
                   </Grid>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -247,7 +335,7 @@
             <DataGridTemplateColumn Header="Remark" Width="170*" MinWidth="150">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <Grid Margin="2,0">
+                  <Grid Margin="2,0" Style="{StaticResource RemarkCell}">
                     <TextBox Text="{Binding Remark, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource CellTextBox}" MinHeight="28" Height="Auto" Margin="0,5"
                              TextWrapping="Wrap" AcceptsReturn="False" VerticalAlignment="Center"
@@ -275,6 +363,7 @@
             <DataGridTemplateColumn Header="Action" Width="76" MinWidth="76" CanUserResize="False">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
+                  <Grid>
                   <Button Tag="{Binding}" Click="RemoveLine_Click" Style="{StaticResource DashButton}"
                           Height="26" Width="28" MinWidth="0" Padding="0" Margin="2,0"
                           HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -282,6 +371,7 @@
                           ToolTip="Remove this line" AutomationProperties.Name="Remove line">
                     <Path Style="{StaticResource ActionIcon}" Data="{StaticResource IconRemove}"/>
                   </Button>
+                  </Grid>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>

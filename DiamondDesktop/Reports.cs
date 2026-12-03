@@ -404,90 +404,126 @@ public static class Reports
         var doc = NewA4();
 
         // ── who and when, four to a line as on the pad; blank rules are written on by hand ──
-        doc.Blocks.Add(FourUp(top: 0, ("To :", memo.To), ("PAN :", memo.Pan), ("Through :", memo.Through),
-                              ("Date :", memo.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture))));
-        // On Behalf Of last, two quarters wide: it carries a name and often a firm with it.
-        doc.Blocks.Add(Quarters(top: 10, ("By :", memo.By, 1), ("Broker :", memo.Broker, 1),
-                                ("On Behalf Of :", memo.OnBehalfOf, 2)));
+        // PAN is no longer asked for (Dec 2026). To and Through equal and wider; Date narrower.
+        doc.Blocks.Add(Quarters(top: 0, ("To :", memo.To, 1.6), ("Through :", memo.Through, 1.6),
+                                ("Date :", memo.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture), 0.8)));
+        // By and Broker on one line, On Behalf Of on the next at By's width (Dec 2026).
+        doc.Blocks.Add(Quarters(top: 10, ("By :", memo.By, 2.0), ("Broker :", memo.Broker, 2.0)));
+        doc.Blocks.Add(Quarters(top: 10, ("On Behalf Of :", memo.OnBehalfOf, 2.0)));
 
         // ── the goods ──────────────────────────────────────────────────────
         var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 14, 0, 0) };
-        // No 5%  Shape 10%  Grade Desc 15%  Size 9%  Size Desc 15%  Carats 11%  Ask Pri 13%  Remarks: the rest
-        double[] share = [0.05, 0.10, 0.15, 0.09, 0.15, 0.11, 0.13];
+        // No 5%  Size Desc 22%  Grade Desc 22%  Carats 11%  Ask Pri 13%  Remarks: the rest.
+        // Size and Grade are no longer printed (Dec 2026).
+        double[] share = [0.05, 0.22, 0.22, 0.11, 0.13];
         foreach (double w in share) table.Columns.Add(new TableColumn { Width = new GridLength(Usable * w) });
         table.Columns.Add(new TableColumn { Width = new GridLength(Usable * (1 - share.Sum())) });
         if (WatermarkOrNull() is { } watermark) table.Background = new ImageBrush(watermark);
 
         var rows = new TableRowGroup();
         table.RowGroups.Add(rows);
-        rows.Rows.Add(NoteRow(true, "No", "Grade", "Grade\nDescription", "Size", "Size\nDescription",
+        rows.Rows.Add(NoteRow(true, "No", "Size\nDescription", "Grade\nDescription",
                               "Carats", "Ask Pri $", "Remarks"));
 
         // ONE ROW PER GRADE OR SIZE (Dec 2026): lines sharing a grade, or a size, print as one row,
         // in the order they first appear: carats added up, the price the row averages at (so
         // carats x price is still its value), and each distinct grade, size, description and
         // remark listed once.
+        // PRINT ADJUSTMENT ROWS (Dec 2026): the rows as set there, each printing the Size, Grade and
+        // descriptions typed on it in place of its lines' own.
+        // Carats, price/ct and remark typed on a row print instead of its lines' own (Dec 2026),
+        // and the Total adds up what is printed.
         int n = 0;
-        foreach (var g in MemoPrintRows(memo.Lines))
+        decimal carats = 0m, gross = 0m;
+        foreach (var (g, set) in MemoPrintGroups(memo))
         {
             n++;
-            decimal ct = g.Sum(l => l.WeightCt);
-            decimal price = ct == 0 ? 0 : Math.Round(g.Sum(l => l.WeightCt * l.PricePerCt) / ct, 3);
+            decimal linesCt = g.Sum(l => l.WeightCt), linesGross = g.Sum(l => l.WeightCt * l.PricePerCt);
+            decimal ct = set?.WeightCt ?? linesCt;
+            decimal price = set?.PricePerCt ?? (linesCt == 0 ? 0 : linesGross / linesCt);
+            decimal rowGross = set?.WeightCt is null && set?.PricePerCt is null ? linesGross : ct * price;
+            carats += ct;
+            gross += rowGross;
             static string Join(IEnumerable<string?> parts) =>
                 string.Join(", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct());
+            // A description left empty prints the row's sizes / grades (Dec 2026): typed first, then
+            // the lines' own descriptions, then their codes.
+            static string Or(string a, string b) => a.Length > 0 ? a : b;
             rows.Rows.Add(NoteRow(false, n.ToString(CultureInfo.InvariantCulture),
-                                  Join(g.Select(l => GradeNames.Short(l.GradeCode))), Join(g.Select(l => l.GradeDescription)),
-                                  Join(g.Select(l => SizeNames.Short(l.SizeCode))), Join(g.Select(l => l.SizeDescription)),
-                                  N3(ct), N3(price),
-                                  Join(g.Select(l => l.Remark))));
+                                  set?.SizeDescription ?? Or(Join(g.Select(l => l.SizeDescription)), Join(g.Select(l => SizeNames.Short(l.SizeCode)))),
+                                  set?.GradeDescription ?? Or(Join(g.Select(l => l.GradeDescription)), Join(g.Select(l => GradeNames.Short(l.GradeCode)))),
+                                  // Ask Pri shows the row's amount, not its price/ct (Dec 2026).
+                                  N3(ct), N(Math.Round(rowGross, 2)),
+                                  set?.Remark ?? Join(g.Select(l => l.Remark))));
         }
         for (int i = n + 1; i <= NoteRows; i++)
-            rows.Rows.Add(NoteRow(false, "", "", "", "", "", "", "", ""));
+            rows.Rows.Add(NoteRow(false, "", "", "", "", "", ""));
 
-        decimal carats = memo.Lines.Sum(l => l.WeightCt);
-        decimal value = Math.Round(memo.Lines.Sum(l => l.WeightCt * l.PricePerCt), 2);
-        // The Ask Pri total is the price the whole parcel averages at -- on one line, its own price.
-        decimal avg = carats == 0 ? 0 : Math.Round(value / carats, 3);
-        rows.Rows.Add(NoteRow(true, "", "", "", "", "Total", N3(carats), N3(avg),
+        decimal value = Math.Round(gross, 2);
+        // The Ask Pri total is the amounts added up (Dec 2026).
+        rows.Rows.Add(NoteRow(true, "", "", "Total", N3(carats), N(value),
                               $"Taxable value : {N(value)} $"));
+        // Every cell centred in its column (Dec 2026).
+        foreach (var cell in rows.Rows.SelectMany(r => r.Cells))
+            foreach (var para in cell.Blocks.OfType<Paragraph>()) para.TextAlignment = TextAlignment.Center;
         doc.Blocks.Add(table);
 
         return doc;
     }
 
     /// <summary>
-    /// The printed memo's rows: lines joined when they share a grade OR a size, and through each
-    /// other too (1MB -6.5, 1MB +6.5 and II +6.5 are one row). Each row keeps its lines in memo
-    /// order, and rows come in the order of their first line.
-    /// ponytail: O(n²) merge, fine for the dozen lines a memo holds.
+    /// The printed memo's rows: lines joined when they share a grade (Dec 2026; a shared size alone
+    /// does not join them) -- the same rows Add memo shows. Each row keeps its lines in memo order,
+    /// and rows come in the order of their first line.
     /// </summary>
-    public static List<List<MemoItem>> MemoPrintRows(IReadOnlyList<MemoItem> lines)
+    public static List<List<MemoItem>> MemoPrintRows(IReadOnlyList<MemoItem> lines) =>
+        Chain(lines, (a, b) => a.GradeCode == b.GradeCode);
+
+    /// Items joined when related, and through each other; rows in the order of their first item.
+    /// ponytail: O(n²) merge, fine for the dozen lines a memo holds.
+    public static List<List<T>> Chain<T>(IReadOnlyList<T> items, Func<T, T, bool> related)
     {
-        var groups = new List<List<int>>();            // positions in the memo
-        for (int i = 0; i < lines.Count; i++)
+        var groups = new List<List<int>>();
+        for (int i = 0; i < items.Count; i++)
         {
-            var l = lines[i];
-            var touching = groups.Where(g => g.Any(o => lines[o].GradeCode == l.GradeCode
-                                                     || lines[o].SizeCode == l.SizeCode)).ToList();
+            var touching = groups.Where(g => g.Any(o => related(items[o], items[i]))).ToList();
             var into = touching.FirstOrDefault() ?? [];
             if (touching.Count == 0) groups.Add(into);
             foreach (var other in touching.Skip(1)) { into.AddRange(other); groups.Remove(other); }
             into.Add(i);
         }
-        // memo order inside each row, rows by their first line
         return groups.Select(g => g.Order().ToList()).OrderBy(g => g[0])
-                     .Select(g => g.Select(i => lines[i]).ToList()).ToList();
+                     .Select(g => g.Select(i => items[i]).ToList()).ToList();
+    }
+
+    /// The printed rows: those set in the Print adjustment first, in their order; any line none of
+    /// them holds is grouped by grade after them, as before.
+    public static List<(List<MemoItem> Lines, MemoPrintRow? Set)> MemoPrintGroups(MemoPrint memo)
+    {
+        var result = new List<(List<MemoItem>, MemoPrintRow?)>();
+        var used = new HashSet<int>();
+        foreach (var r in memo.Rows ?? [])
+        {
+            var at = Enumerable.Range(0, memo.Lines.Count)
+                               .Where(i => !used.Contains(i) && r.LineKeys.Contains(memo.Lines[i].LineKey)).ToList();
+            if (at.Count == 0) continue;
+            used.UnionWith(at);
+            result.Add((at.Select(i => memo.Lines[i]).ToList(), r));
+        }
+        var rest = Enumerable.Range(0, memo.Lines.Count).Where(i => !used.Contains(i)).Select(i => memo.Lines[i]).ToList();
+        result.AddRange(MemoPrintRows(rest).Select(g => (g, (MemoPrintRow?)null)));
+        return result;
     }
 
     private static string N3(decimal value) => value.ToString("N3", CultureInfo.InvariantCulture);
 
     /// Four ruled "Label  value" fields on one line. An empty label leaves its quarter blank.
     private static Table FourUp(double top, params (string Label, string? Value)[] fields) =>
-        Quarters(top, fields.Select(f => (f.Label, f.Value, 1)).ToArray());
+        Quarters(top, fields.Select(f => (f.Label, f.Value, 1.0)).ToArray());
 
     /// Ruled fields on one line, each spanning a number of quarters of it, so a wide field on one
     /// line still lines up with the quarters of the line above.
-    private static Table Quarters(double top, params (string Label, string? Value, int Span)[] fields)
+    private static Table Quarters(double top, params (string Label, string? Value, double Span)[] fields)
     {
         var t = new Table { CellSpacing = 0, Margin = new Thickness(0, top, 0, 0) };
         const double gap = 12;
@@ -495,7 +531,7 @@ public static class Reports
         for (int i = 0; i < fields.Length; i++)
         {
             if (i > 0) t.Columns.Add(new TableColumn { Width = new GridLength(gap) });
-            int span = fields[i].Span;
+            double span = fields[i].Span;
             t.Columns.Add(new TableColumn { Width = new GridLength(q * span + gap * (span - 1)) });
         }
         var g = new TableRowGroup();
