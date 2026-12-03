@@ -171,7 +171,7 @@ Run after posting the three invoices above.
 | I7 | Select INV-1, leave the amount blank | *"Enter a receipt amount"* |
 | I8 | Select INV-1, receipt `50000` `RTGS` | *"Receipt recorded · 50,000.00 RTGS"*; Outstanding → `89,864.73` |
 | I9 | Receipt the remaining `89864.73` | Outstanding → `0.00` exactly |
-| I10 | **Over-payment is refused** — on INV-2, try to pay `5923451` | *"That is more than is owed. INV-… has … outstanding"*; nothing is written. Receipts are now capped at the outstanding balance, so the buyer's balance can no longer go negative. (Before this check existed the test expected `-0.94` to be accepted — DQ-12's residue. PAY-003 write-off is still not built; it is simply no longer reachable by over-paying.) |
+| I10 | **Over-payment is allowed** (Dec 2026) — on INV-2, pay more than the outstanding | The receipt is saved; Receivables shows the invoice with a negative Outstanding. Dashboard totals still floor each invoice at zero. |
 | I11 | Cancel invoice with nothing selected | *"Select an invoice first"* |
 | I12 | Cancel INV-3 | Confirm names it: *"Cancel INV-2026-00003 for QUEST DIAMOND? 9,954,922.39 will be reversed…"* |
 | I13 | Answer No | Nothing happens |

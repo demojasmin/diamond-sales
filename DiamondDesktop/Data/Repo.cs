@@ -378,9 +378,37 @@ public static class Repo
         catch (Exception e) { Db.NoteTransport(e); return (Friendly.Message(e.Message), 0m, 0); }
     }
 
-    public static async Task<List<VReceivablesAgeing>> ReceivablesAsync() =>
-        await AllPagesAsync(() => Db.Client.From<VReceivablesAgeing>()
+    public static async Task<List<VReceivablesAgeing>> ReceivablesAsync()
+    {
+        var owed = await AllPagesAsync(() => Db.Client.From<VReceivablesAgeing>()
             .Order("due_date", Ordering.Ascending).Order(InvoiceIdColumn, Ordering.Ascending));
+
+        // Over-paid invoices (Dec 2026): paying more than is owed is allowed, and the invoice stays
+        // on Receivables with a negative outstanding. v_receivables_ageing keeps only what is still
+        // owed, so these come from v_invoice, banded the way the view bands them.
+        var overpaid = await AllPagesAsync(() => Db.Client.From<VInvoice>()
+            .Filter("status", Operator.Equals, InvoiceStatus.POSTED)
+            .Filter("outstanding", Operator.LessThan, "-0.5")
+            .Order("due_date", Ordering.Ascending).Order(InvoiceIdColumn, Ordering.Ascending));
+
+        return owed.Concat(overpaid.Select(i => new VReceivablesAgeing
+            {
+                InvoiceId = i.InvoiceId, InvoiceNo = i.InvoiceNo, BuyerId = i.BuyerId, BuyerName = i.BuyerName,
+                Outstanding = i.Outstanding, DueDate = i.DueDate, DaysOverdue = i.DaysOverdue,
+                IsOverdue = i.IsOverdue, AgeBucket = AgeBucket(i.DaysOverdue),
+            }))
+            .OrderBy(r => r.DueDate).ThenBy(r => r.InvoiceId).ToList();
+    }
+
+    /// The same bands as v_receivables_ageing (0032).
+    public static string AgeBucket(int daysOverdue) => daysOverdue switch
+    {
+        <= 0 => "not due",
+        <= 30 => "1-30",
+        <= 60 => "31-60",
+        <= 90 => "61-90",
+        _ => "90+",
+    };
 
     public static async Task<List<VReconciliation>> ReconciliationAsync() =>
         (await Db.Client.From<VReconciliation>()

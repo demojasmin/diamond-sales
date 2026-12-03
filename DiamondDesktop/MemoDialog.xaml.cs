@@ -29,8 +29,14 @@ public enum MemoMode { Add, Edit, Print }
 public partial class MemoDialog : Window
 {
     private readonly ObservableCollection<MemoLine> _lines = [];
+    // Print adjustment (Dec 2026): the printed rows, and what the table shows (each row, then its
+    // lines when it is open). _lines stays the one list of lines.
+    private readonly List<MemoPrintGroup> _groups = [];
+    private readonly ObservableCollection<object> _printRows = [];
     private readonly List<PartyRef> _buyers, _brokers;
     private bool _busy;
+    private Dictionary<(long, long), VStockPosition>? _stock;
+    private bool _stockShown;
 
     private MemoEntry? _adjusting;           // what the table shows: the memo, or the edited row
     private MemoEntry? _whole;               // the full memo it belongs to
@@ -51,9 +57,11 @@ public partial class MemoDialog : Window
     public string? Outcome { get; private set; }
 
     /// <param name="adjust">A saved memo: opens as its Print adjustment, or Edit memo.</param>
-    /// <param name="onlyLine">Edit: the one row that was clicked (the memo's other rows stay as they are).</param>
+    /// <param name="onlyLines">Edit: the row, or the grade/size group, that was clicked (the memo's
+    /// other rows stay as they are).</param>
     public MemoDialog(IEnumerable<PartyRef> buyers, IEnumerable<PartyRef> brokers,
-                      MemoEntry? adjust = null, MemoMode mode = MemoMode.Print, Guid? onlyLine = null)
+                      MemoEntry? adjust = null, MemoMode mode = MemoMode.Print,
+                      IReadOnlyCollection<Guid>? onlyLines = null)
     {
         InitializeComponent();
         _buyers = buyers.ToList();
@@ -64,9 +72,16 @@ public partial class MemoDialog : Window
         LinesGrid.ItemsSource = _lines;
 
         _wizard = adjust is null || mode == MemoMode.Edit;
-        _shown = mode == MemoMode.Edit && onlyLine is Guid clicked ? [clicked] : null;
+        _shown = mode == MemoMode.Edit && onlyLines is { Count: > 0 } ? onlyLines.ToList() : null;
         Enter(adjust is null ? MemoMode.Add : mode, adjust, _shown);
-        Loaded += (_, _) => BuyerBox.Focus();
+        Loaded += async (_, _) =>
+        {
+            BuyerBox.Focus();
+            // For the same-grade-and-size check below. Without it nothing is checked before Next,
+            // where reserve_line still refuses what stock cannot cover.
+            try { _stock = (await Repo.StockAsync()).ToDictionary(s => (s.GradeId, s.SizeId)); }
+            catch { _stock = null; }
+        };
     }
 
     /// <summary>Shows one step: the fields, the table and the captions for Add, Edit or Print.</summary>
@@ -81,7 +96,7 @@ public partial class MemoDialog : Window
             : memo;
 
         string no = memo is null ? "" : $" · {memo.MemoNo}";
-        (Title, StepsText.Text, DetailsHeading.Text, FooterNote.Text, NextButton.Content) = mode switch
+        (Title, StepsText.Text, DetailsHeading.Text, _, NextButton.Content) = mode switch
         {
             MemoMode.Add => ("Add memo",
                 "1  Memo details  ›  2  Lines  ›  3  Next — the carats come off stock and the print adjustment opens.",
@@ -104,6 +119,14 @@ public partial class MemoDialog : Window
         PreviousButton.Visibility = _wizard ? Visibility.Visible : Visibility.Collapsed;
         PreviousButton.IsEnabled = mode == MemoMode.Print;
         PrintFields.Visibility = mode == MemoMode.Print ? Visibility.Visible : Visibility.Collapsed;
+        // Size and Grade Description are typed in the print adjustment only (Dec 2026).
+        foreach (var c in LinesGrid.Columns.Where(c => (c.Header as string)?.EndsWith("Description") == true))
+            c.Visibility = mode == MemoMode.Print ? Visibility.Visible : Visibility.Collapsed;
+        LinesGrid.Columns[0].Visibility = mode == MemoMode.Print ? Visibility.Visible : Visibility.Collapsed;   // expand
+        // Read by the row and Remark styles: no hover colour, and no Remark on the lines (Dec 2026).
+        LinesGrid.Tag = mode == MemoMode.Print ? "Print" : null;
+        // No Add Line in the print adjustment (Dec 2026); its Action column is back, with Delete.
+        AddLineButton.Visibility = mode == MemoMode.Print ? Visibility.Collapsed : Visibility.Visible;
 
         _lines.Clear();
         if (_adjusting is null)
@@ -117,7 +140,7 @@ public partial class MemoDialog : Window
             var p = mode == MemoMode.Print ? _adjusting.Adjusted ?? MemoStore.DefaultPrint(_adjusting)
                                            : MemoStore.DefaultPrint(_adjusting);
             MemoDate.SelectedDate = p.Date;
-            PanBox.Text = p.Pan; ThroughBox.Text = p.Through; BehalfBox.Text = p.OnBehalfOf; ByBox.Text = p.By;
+            ThroughBox.Text = p.Through; BehalfBox.Text = p.OnBehalfOf; ByBox.Text = p.By;
             // A party since made inactive is still the one on the memo.
             var buyer = _buyers.FirstOrDefault(b => b.Id == p.BuyerId);
             if (buyer is null) _buyers.Add(buyer = new PartyRef(p.BuyerId, p.To));
@@ -131,10 +154,164 @@ public partial class MemoDialog : Window
             BrokerBox.SelectedItem = broker;
             foreach (var item in p.Lines) _lines.Add(FromItem(item));
             if (_lines.Count == 0) _lines.Add(new MemoLine());
+            if (mode == MemoMode.Print) BuildGroups(p);
         }
+        // Add / Edit memo: every line a row of its own (Dec 2026). Print: the grade rows.
+        LinesGrid.ItemsSource = mode == MemoMode.Print ? _printRows : _lines;
         Show(null);
         ShowReady();
     }
+
+    // ── PRINT ADJUSTMENT ROWS (Dec 2026) ──────────────────────────────────────────────────────
+
+    /// The printed rows: as last set, else the lines grouped by grade.
+    private void BuildGroups(MemoPrint p)
+    {
+        _groups.Clear();
+        var byKey = _lines.GroupBy(l => l.LineKey).ToDictionary(g => g.Key, g => g.First());
+        foreach (var (items, set) in Reports.MemoPrintGroups(p))
+        {
+            var lines = items.Select(i => byKey.GetValueOrDefault(i.LineKey)).OfType<MemoLine>().Distinct().ToList();
+            if (lines.Count == 0) continue;
+            var group = new MemoPrintGroup(lines) { IsOpen = true };    // all open (Dec 2026)
+            group.Restore(set);
+            _groups.Add(group);
+        }
+        foreach (var l in _lines.Where(l => !_groups.Any(g => g.Lines.Contains(l))))
+            _groups.Add(new MemoPrintGroup([l]) { IsOpen = true });
+        ShowGroups();
+    }
+
+    /// <summary>
+    /// PRINT ADJUSTMENT (Dec 2026): a line whose grade was changed moves to the row of its new grade,
+    /// or to a new row of its own when no row has that grade. The row it left goes if it is empty.
+    /// </summary>
+    private void Rehome(MemoLine line)
+    {
+        if (_mode != MemoMode.Print || line.Grade is null) return;
+        var from = _groups.FirstOrDefault(g => g.Lines.Contains(line));
+        bool SameGrade(MemoLine l) => l != line && l.Grade?.GradeId == line.Grade.GradeId;
+        if (from is not null && from.Lines.Any(SameGrade)) return;               // already with its grade
+        var to = _groups.FirstOrDefault(g => g != from && g.Lines.Any(SameGrade));
+        if (to is null && from is not null && from.Lines.Count == 1) return;     // alone, and no grade to join
+
+        int at = from is null ? _groups.Count : _groups.IndexOf(from) + 1;
+        if (from is not null)
+        {
+            from.Remove(line);
+            if (from.Lines.Count == 0) { _groups.Remove(from); at--; }
+        }
+        if (to is null) _groups.Insert(Math.Min(at, _groups.Count), to = new MemoPrintGroup([line]));
+        else to.Add(line);
+        to.IsOpen = true;
+        ShowGroups();
+    }
+
+    private void ShowGroups()
+    {
+        _printRows.Clear();
+        foreach (var g in _groups)
+        {
+            _printRows.Add(g);
+            if (g.IsOpen) foreach (var l in g.Lines) _printRows.Add(l);
+        }
+    }
+
+    // ── DRAG AND DROP (print adjustment, Dec 2026) ──────────────────────────────────────────
+    // A line is dragged by its handle onto any row: it joins that printed row (or the row of the
+    // line it is dropped on). Dropped below the rows, it becomes a printed row of its own. The row
+    // it left goes if it is empty. Paper only, as everything here.
+    //
+    // The drag starts once the mouse has moved, not on the press, and the table listens on the
+    // PREVIEW drag events: the description and remark boxes in a row take drops themselves and
+    // refused a line dragged over them.
+
+    private Point? _dragFrom;
+
+    private void DragHandle_Down(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode != MemoMode.Print || (sender as FrameworkElement)?.DataContext is not MemoLine) return;
+        LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        _dragFrom = e.GetPosition(this);
+        e.Handled = true;                                  // the table does not start a selection
+    }
+
+    private void DragHandle_Move(object sender, MouseEventArgs e)
+    {
+        if (_dragFrom is not { } from || e.LeftButton != MouseButtonState.Pressed) { _dragFrom = null; return; }
+        var moved = e.GetPosition(this) - from;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _dragFrom = null;
+        if ((sender as FrameworkElement)?.DataContext is not MemoLine line) return;
+        DragDrop.DoDragDrop((DependencyObject)sender, new DataObject(typeof(MemoLine), line), DragDropEffects.Move);
+    }
+
+    private void Lines_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = _mode == MemoMode.Print && e.Data.GetDataPresent(typeof(MemoLine)) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Lines_Drop(object sender, DragEventArgs e)
+    {
+        if (_mode != MemoMode.Print || e.Data.GetData(typeof(MemoLine)) is not MemoLine line) return;
+        object? item = null;
+        for (var d = e.OriginalSource as DependencyObject; d is not null && item is null;
+             d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is DataGridRow row) item = row.Item;
+        var to = item as MemoPrintGroup ?? _groups.FirstOrDefault(g => item is MemoLine l && g.Lines.Contains(l));
+        var from = _groups.FirstOrDefault(g => g.Lines.Contains(line));
+        e.Handled = true;
+        if (to is null)
+        {
+            // Below the rows: a printed row of its own (already alone: nothing to do).
+            if (from is null || from.Lines.Count == 1) return;
+            to = new MemoPrintGroup([]);
+            _groups.Add(to);
+        }
+        if (to.Lines.Contains(line)) return;
+        if (from is not null)
+        {
+            from.Remove(line);
+            if (from.Lines.Count == 0) _groups.Remove(from);
+        }
+        to.Add(line);
+        to.IsOpen = true;
+        ShowGroups();
+    }
+
+    private void ToggleGroup_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MemoPrintGroup g) return;
+        LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        g.IsOpen = !g.IsOpen;
+        ShowGroups();
+    }
+
+    /// Enter adds a line, as on Add sale (Dec 2026). An open picker keeps its Enter, and a blank
+    /// last line is used instead of adding another.
+    private void Lines_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Return) || Keyboard.Modifiers != ModifierKeys.None) return;
+        for (var d = e.OriginalSource as DependencyObject; d is not null;
+             d = System.Windows.Media.VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d))
+            if (d is ComboBox { IsDropDownOpen: true }) return;
+
+        e.Handled = true;
+        LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        CombineSame();
+        if (_lines.LastOrDefault() is { IsBlank: true } blank)
+        {
+            LinesGrid.ScrollIntoView(blank);
+            LinesGrid.CurrentCell = new DataGridCellInfo(blank, SizeColumn);
+            LinesGrid.Focus();
+            return;
+        }
+        AddLine_Click(sender, e);
+    }
+
+    private DataGridColumn SizeColumn => LinesGrid.Columns.First(c => (c.Header as string) == "Size");
 
     private void Lines_Changed(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -142,7 +319,21 @@ public partial class MemoDialog : Window
         ShowReady();
     }
 
-    private void Line_Changed(object? sender, PropertyChangedEventArgs e) => ShowReady();
+    private void Line_Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        ShowReady();
+        // Print adjustment: after the picker has finished, not inside its selection change.
+        if (_mode == MemoMode.Print && e.PropertyName == nameof(MemoLine.Grade) && sender is MemoLine line)
+            Dispatcher.BeginInvoke(() => Rehome(line), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    /// Add / Edit memo: a click anywhere combines lines of the same grade and size (Dec 2026) --
+    /// only lines whose carats and price are typed, so a line still being filled in does not go.
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode == MemoMode.Print) return;
+        Dispatcher.BeginInvoke(() => CombineSame(), System.Windows.Threading.DispatcherPriority.Background);
+    }
     private void Deal_Changed(object sender, SelectionChangedEventArgs e) { Show(null); ShowReady(); }
 
     private List<MemoLine> RealLines => _lines.Where(l => !l.IsBlank).ToList();
@@ -152,10 +343,6 @@ public partial class MemoDialog : Window
         if (GuideText is null) return;
         var lines = RealLines;
         var ready = lines.Where(l => l.Issue is null).ToList();
-        AddedText.Text = ready.Count == 0
-            ? "No line ready yet"
-            : $"{ready.Count} line(s) ready · {ready.Sum(l => l.WeightCt):N2} ct · {Money.Exact(ready.Sum(l => l.Amount))}";
-
         var unfinished = lines.FirstOrDefault(l => l.Issue is not null);
         string buyer = (BuyerBox.SelectedItem as PartyRef)?.Name ?? "";
         GuideText.Text =
@@ -181,22 +368,112 @@ public partial class MemoDialog : Window
         LinesGrid.BeginEdit(e);
     }
 
+    /// <summary>
+    /// Add / Edit memo (Dec 2026): lines of the same grade and size are added into the first of
+    /// them -- carats summed, price/ct the average that keeps the amount, remarks joined. Its hold
+    /// goes with it (Edit releases a line no longer on the memo). Every other line is a row of its
+    /// own. Runs on Enter, Add Line, Next and a click anywhere.
+    ///
+    /// Only lines whose carats AND price are typed are combined; one still empty stays a row of its
+    /// own. And first, the stock: if that grade and size cannot cover the carats on all its lines,
+    /// it says so and combines nothing for it.
+    /// </summary>
+    private void CombineSame()
+    {
+        if (_mode == MemoMode.Print) return;
+        string? shortage = null;
+        var buckets = _lines.Where(l => l.Grade is not null && l.Size is not null)
+                            .GroupBy(l => (l.Grade!.GradeId, l.Size!.SizeId)).ToList();
+        foreach (var bucket in buckets)
+        {
+            var lines = bucket.ToList();
+            if (lines.Count < 2) continue;
+            if (Shortage(bucket.Key, lines) is { } shortBy) { shortage ??= shortBy; continue; }
+            var typed = lines.Where(l => l.WeightCt > 0 && l.PricePerCt > 0).ToList();
+            foreach (var later in typed.Skip(1)) { Combine(typed[0], later); _lines.Remove(later); }
+        }
+        if (shortage is not null) { Show(shortage); _stockShown = true; }
+        else if (_stockShown) { Show(null); _stockShown = false; }
+    }
+
+    /// What the grade and size cannot cover, or null: its available carats, plus what this memo
+    /// already holds there (Edit), against the carats on these lines.
+    private string? Shortage((long Grade, long Size) key, List<MemoLine> lines)
+    {
+        if (_stock is null) return null;
+        decimal need = lines.Sum(l => l.WeightCt);
+        decimal held = _mode == MemoMode.Edit && _adjusting is not null
+            ? _adjusting.Lines.Where(l => l.GradeId == key.Grade && l.SizeId == key.Size).Sum(l => l.WeightCt)
+            : 0m;
+        decimal have = (_stock.TryGetValue(key, out var pos) ? pos.BalanceCt : 0m) + held;
+        if (need <= have) return null;
+        var l0 = lines[0];
+        return $"{GradeNames.Short(l0.Grade!.Code)} × {SizeNames.Short(l0.Size!.Code)}: {need:N2} ct on {lines.Count} lines, "
+             + $"but only {have:N2} ct is in stock. Lower the carats; these lines were not combined.";
+    }
+
+    public static void Combine(MemoLine into, MemoLine other)
+    {
+        decimal ct = into.WeightCt + other.WeightCt;
+        if (ct != 0)
+        {
+            decimal exA = into.ExRate == 0 ? 1 : into.ExRate, exB = other.ExRate == 0 ? 1 : other.ExRate;
+            if (exA == exB)
+                into.PricePerCt = Math.Round((into.WeightCt * into.PricePerCt + other.WeightCt * other.PricePerCt) / ct, 4);
+            else
+            {
+                into.PricePerCt = Math.Round((into.WeightCt * into.PricePerCt * exA + other.WeightCt * other.PricePerCt * exB) / ct, 4);
+                into.ExRate = 1;
+            }
+        }
+        into.WeightCt = ct;
+        var remarks = new[] { into.Remark, other.Remark }.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r!.Trim()).Distinct();
+        into.Remark = string.Join("; ", remarks) is { Length: > 0 } joined ? joined : null;
+    }
+
     private void AddLine_Click(object sender, RoutedEventArgs e)
     {
         LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        CombineSame();
         var line = new MemoLine();
         _lines.Add(line);
+        if (_mode == MemoMode.Print) { _groups.Add(new MemoPrintGroup([line]) { IsOpen = true }); ShowGroups(); }
         LinesGrid.ScrollIntoView(line);
-        LinesGrid.CurrentCell = new DataGridCellInfo(line, LinesGrid.Columns[0]);
+        LinesGrid.CurrentCell = new DataGridCellInfo(line, SizeColumn);
         LinesGrid.Focus();
     }
 
     private void RemoveLine_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not MemoLine line) return;
+        // Print adjustment: Delete on a printed row takes all its lines off the paper (the memo
+        // and the carats it holds are not changed by anything done here).
+        if ((sender as FrameworkElement)?.Tag is MemoPrintGroup group)
+        {
+            foreach (var l in group.Lines.ToList()) RemoveLine(l);
+            return;
+        }
+        if ((sender as FrameworkElement)?.Tag is MemoLine line) RemoveLine(line);
+    }
+
+    private void RemoveLine(MemoLine line)
+    {
         LinesGrid.CancelEdit();
         _lines.Remove(line);
-        if (_lines.Count == 0) _lines.Add(new MemoLine());
+        if (_mode == MemoMode.Print)
+        {
+            foreach (var g in _groups.Where(g => g.Lines.Contains(line)).ToList())
+            {
+                g.Remove(line);
+                if (g.Lines.Count == 0) _groups.Remove(g);
+            }
+        }
+        if (_lines.Count == 0)
+        {
+            var blank = new MemoLine();
+            _lines.Add(blank);
+            if (_mode == MemoMode.Print) _groups.Add(new MemoPrintGroup([blank]) { IsOpen = true });
+        }
+        if (_mode == MemoMode.Print) ShowGroups();
         ShowReady();
     }
 
@@ -234,6 +511,7 @@ public partial class MemoDialog : Window
         if (_busy) return;
         LinesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        CombineSame();
 
         string? problem = Problem();
         Show(problem);
@@ -243,7 +521,14 @@ public partial class MemoDialog : Window
         var broker = BrokerBox.SelectedItem as PartyRef is { IsNoBroker: false } b ? b : null;
         var items = RealLines.Select(ToItem).ToList();
 
-        if (_mode == MemoMode.Print) { Print(buyer, broker, items); return; }
+        if (_mode == MemoMode.Print)
+        {
+            // In the printed rows' order, each row with what was typed on it.
+            var real = RealLines.ToHashSet();
+            var printItems = _groups.SelectMany(g => g.Lines).Where(real.Contains).Distinct().Select(ToItem).ToList();
+            Print(buyer, broker, printItems, _groups.Select(g => g.ToRow()).Where(r => r.LineKeys.Count > 0).ToList());
+            return;
+        }
 
         var memo = _mode == MemoMode.Edit
             ? _adjusting! with
@@ -286,11 +571,11 @@ public partial class MemoDialog : Window
         else DialogResult = true;
     }
 
-    private void Print(PartyRef buyer, PartyRef? broker, List<MemoItem> items)
+    private void Print(PartyRef buyer, PartyRef? broker, List<MemoItem> items, List<MemoPrintRow> rows)
     {
         var print = new MemoPrint(MemoDate.SelectedDate!.Value.Date, buyer.Id, buyer.Name,
             broker?.Id, broker?.Name ?? "", items,
-            PanBox.Text.Trim(), ThroughBox.Text.Trim(), BehalfBox.Text.Trim(), ByBox.Text.Trim());
+            "", ThroughBox.Text.Trim(), BehalfBox.Text.Trim(), ByBox.Text.Trim(), rows);
 
         string? outcome = Reports.PrintMemo(print);
         if (outcome is null) return;                       // the print dialog was cancelled
@@ -300,6 +585,7 @@ public partial class MemoDialog : Window
         try
         {
             var saved = MemoStore.Load().FirstOrDefault(m => m.ClientRef == _whole!.ClientRef) ?? _whole!;
+            // A group's row on the page now reads what was printed.
             MemoStore.Save(saved with { Adjusted = print });
         }
         catch { /* the memo printed; only the remembered adjustment is lost */ }

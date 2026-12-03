@@ -276,6 +276,11 @@ public sealed class SaleLine : Notifier
         set => Set(ref _selected, value);
     }
 
+    /// Sr. No. in the Add sale table (Dec 2026): the row's place in the table, written by
+    /// AddSaleDialog. Display only -- never saved and moves no figure.
+    public int SrNo { get => _srNo; set => Set(ref _srNo, value); }
+    private int _srNo;
+
     public Grade? Grade
     {
         get => _grade;
@@ -1646,7 +1651,7 @@ public sealed class InvoiceEntry : Notifier
             or nameof(SaleLine.IsIncomplete) or nameof(SaleLine.HasConflict)
             // Ticking a row is not an edit. Recalculating on it would rebuild every total on the
             // screen for a checkbox that changes no figure.
-            or nameof(SaleLine.Selected)
+            or nameof(SaleLine.Selected) or nameof(SaleLine.SrNo)
             // Selectable is derived from IsBlank and raised BY Recalculate, so reacting to it sent
             // the whole invoice straight back into Recalculate -- a stack overflow, not a slow
             // screen. Same reason RejectionCt and Amount are on this list.

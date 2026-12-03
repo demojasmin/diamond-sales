@@ -446,47 +446,93 @@ Check("SALES-001 a complete line has no error", line.Error is null, line.Error);
                     merged.Lines.Count == 2 && merged.Lines[0] == memo.Lines[0]
                     && merged.Lines[1].LineKey == k2 && merged.Lines[1].WeightCt == 9m && merged.BuyerName == "NEW");
             }
+            {
+                // A group's row: its lines added up, until printed; then what was printed.
+                var h = DiamondDesktop.MemoStore.GroupHead(back, back.Lines);
+                Check("MEMO ENTRY - a group's row adds up its lines (carats, average price, amount)",
+                    h.WeightCt == 1.89m && h.PricePerCt == Math.Round((390m + 300m) / 1.89m, 2)
+                    && h.Remark == "r1" && h.SizeDescription == "MIX" && h.GradeDescription == "II"
+                    && Math.Abs(h.Amount - (390m + 600m)) < 0.05m, $"{h}");
+                var printed = back with { Adjusted = DiamondDesktop.MemoStore.DefaultPrint(back) with { Lines = [back.Lines[0] with { WeightCt = 5m, Remark = "printed" }] } };
+                Check("MEMO ENTRY - after Print a group's row reads what was printed for its lines",
+                    DiamondDesktop.MemoStore.GroupHead(printed, [back.Lines[0]]) is { WeightCt: 5m, Remark: "printed" }
+                    && DiamondDesktop.MemoStore.GroupHead(printed, [back.Lines[1]]).WeightCt == 1.5m);
+            }
+            {
+                // Add memo: the same grade and size typed twice become one line
+                var a = new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 1000m, Remark = "x" };
+                var b = new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 2000m, Remark = "y" };
+                DiamondDesktop.MemoDialog.Combine(a, b);
+                Check("MEMO ENTRY - two lines of one grade and size combine: carats summed, price averaged, amount kept, remarks joined",
+                    a.WeightCt == 2m && a.PricePerCt == 1500m && a.Amount == 3000m && a.Remark == "x; y", $"{a.WeightCt} {a.PricePerCt} {a.Remark}");
+                var c = new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 100m, ExRate = 2m };
+                DiamondDesktop.MemoDialog.Combine(c, new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 100m, ExRate = 1m });
+                Check("MEMO ENTRY - different ex rates combine at ex rate 1 with the same amount", c.ExRate == 1m && c.Amount == 300m, $"{c.PricePerCt} {c.ExRate}");
+            }
+            {
+                // Reports.Chain joins related items, and through each other
+                var rows = DiamondDesktop.Reports.Chain(
+                    [("II", "+6.5"), ("II", "-6.5"), ("OW", "+11"), ("1MB", "-6.5"), ("1BB", "-2")],
+                    (a, b) => a.Item1 == b.Item1 || a.Item2 == b.Item2);
+                Check("MEMO ENTRY - Chain joins related items and through each other (II +6.5/-6.5 and 1MB -6.5 one row)",
+                    rows.Count == 3 && rows[0].Count == 3 && rows[1].Single().Item1 == "OW" && rows[2].Single().Item1 == "1BB");
+            }
             DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k1);
             Check("MEMO ENTRY - deleting a line keeps the rest of the memo", DiamondDesktop.MemoStore.Load().Single().Lines.Single().LineKey == k2);
             DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k2);
             Check("MEMO ENTRY - deleting the last line removes the memo", DiamondDesktop.MemoStore.Load().Count == 0);
             Check("MEMO ENTRY - numbers keep counting after a delete", DiamondDesktop.MemoStore.NextNo() == 2);
 
-            string? text = null, err = null, grouped = null;
+            string? text = null, err = null, grouped = null, overridden = null, typedFigures = null, noDescription = null;
             var t = new Thread(() =>
             {
                 try
                 {
                     var doc = DiamondDesktop.Reports.BuildMemo(p);
                     text = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text;
-                    // two lines of one grade, two sizes: one printed row
-                    var same = p with { Lines = [p.Lines[0], p.Lines[0] with { SizeCode = "+11", WeightCt = 0.61m, PricePerCt = 500m, Remark = "r2" }] };
+                    // two lines of one grade and one size: one printed row
+                    var same = p with { Lines = [p.Lines[0], p.Lines[0] with { LineKey = Guid.NewGuid(), WeightCt = 0.61m, PricePerCt = 500m, Remark = "r2" }] };
                     var d2 = DiamondDesktop.Reports.BuildMemo(same);
                     grouped = new System.Windows.Documents.TextRange(d2.ContentStart, d2.ContentEnd).Text;
+                    // the print adjustment's row: what was typed on it prints instead
+                    var set = p with { Rows = [new([k1, k2], "SZ-X", null, "GR-Y", "DESC-Z")] };
+                    var d3 = DiamondDesktop.Reports.BuildMemo(set);
+                    overridden = new System.Windows.Documents.TextRange(d3.ContentStart, d3.ContentEnd).Text;
+                    // carats, price/ct and remark typed on the row print instead, and make the total
+                    var d4 = DiamondDesktop.Reports.BuildMemo(p with { Rows = [new([k1, k2], null, null, null, null, WeightCt: 2m, PricePerCt: 100m, Remark: "RM")] });
+                    typedFigures = new System.Windows.Documents.TextRange(d4.ContentStart, d4.ContentEnd).Text;
+                    // no description anywhere: the row's size and grade print in their place
+                    var bare = p with { Lines = [p.Lines[1]] };
+                    var d5 = DiamondDesktop.Reports.BuildMemo(bare);
+                    noDescription = new System.Windows.Documents.TextRange(d5.ContentStart, d5.ContentEnd).Text;
                 }
                 catch (Exception ex) { err = ex.Message; }
             });
             t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
-            Check("MEMO ENTRY - one grade prints as one row: carats summed, price averaged, sizes and remarks listed",
-                grouped is not null && grouped.Contains("1	II	II	1/5, +11	MIX	1.000	695.000	r1, r2")
+            Check("MEMO ENTRY - no Size or Grade column on the print; one grade and size prints as one row: carats summed, Ask Pri the amount, remarks listed",
+                grouped is not null && grouped.Contains("1\tMIX\tII\t1.000\t695.00\tr1, r2")
                 && grouped.Contains("Taxable value : 695.00 $"), grouped);
             {
                 static DiamondDesktop.MemoItem L(string g, string z) => new(Guid.NewGuid(), 1, 1, g, z, null, null, 1m, 1m, 1m, null);
-                var shot = DiamondDesktop.Reports.MemoPrintRows([L("1MB", "-6.5"), L("II", "+11"), L("1MB", "+6.5"), L("OW", "+11")]);
-                Check("MEMO ENTRY - same grade or same size print as one row (1MB -6.5/+6.5; II and OW +11)",
-                    shot.Count == 2 && shot[0].Count == 2 && shot[0].All(l => l.GradeCode == "1MB")
-                    && shot[1].Count == 2 && shot[1].All(l => l.SizeCode == "+11"));
-                var chain = DiamondDesktop.Reports.MemoPrintRows([L("1MB", "-6.5"), L("II", "+11"), L("II", "-6.5"), L("OW", "+2")]);
-                Check("MEMO ENTRY - rows joined through each other become one; an unrelated line stays its own",
-                    chain.Count == 2 && chain[0].Count == 3 && chain[1].Single().GradeCode == "OW");
+                var shot = DiamondDesktop.Reports.MemoPrintRows([L("1MB", "-6.5"), L("II", "+11"), L("1MB", "-6.5"), L("OW", "+11"), L("1MB", "+6.5")]);
+                Check("MEMO ENTRY - the same grade prints as one row, as Add memo groups them; a shared size alone does not (II and OW +11 apart)",
+                    shot.Count == 3 && shot[0].Count == 3 && shot[0].All(l => l.GradeCode == "1MB")
+                    && shot[1].Single().GradeCode == "II" && shot[2].Single().GradeCode == "OW");
             }
+            Check("MEMO ENTRY - a description typed on a printed row prints instead of the lines' own; Size and Grade do not print",
+                overridden is not null && overridden.Contains("1\tMIX\tDESC-Z\t1.890") && !overridden.Contains("SZ-X") && !overridden.Contains("GR-Y"), overridden);
+            Check("MEMO ENTRY - an empty description prints the row's size and grade instead",
+                noDescription is not null && noDescription.Contains("1	+11	MIX	1.500"), noDescription);
+            Check("MEMO ENTRY - carats, price/ct and remark typed on a printed row print, and the total follows them",
+                typedFigures is not null && typedFigures.Contains("1\tMIX\tII\t2.000\t200.00\tRM")
+                && typedFigures.Contains("Taxable value : 200.00 $"), typedFigures);
             Check("MEMO ENTRY - no letterhead and no footer on the printed memo (the pad has them)",
                 err is null && text is not null
                 && !new[] { "PRIYA GEMS", "Tel.", "GSTIN", "HSN CODE", "Received the above", "Authorised" }.Any(text.Contains), text);
             Check("MEMO ENTRY - the printed memo carries the pad's fields and the taxable value",
                 err is null && text is not null
-                && !text.Contains("Seal No") && !text.Contains("Shape") && new[] { "To :", "PAN :", "Through :", "Description", "On Behalf Of :", "Grade", "Ask Pri $",
-                           "KALPESH VALANI", "AFBPV9328N", "HARESH BHAI", "01-12-2026", "II", "1/5", "MIX", "0.390", "1,000.000", "Taxable value : 690.00 $" }
+                && !text.Contains("Seal No") && !text.Contains("Shape") && !text.Contains("PAN") && new[] { "To :", "Through :", "Description", "On Behalf Of :", "Grade", "Ask Pri $",
+                           "KALPESH VALANI", "HARESH BHAI", "01-12-2026", "II", "MIX", "0.390", "	690.00	Taxable value : 690.00 $" }
                    .All(text.Contains), err ?? text);
         }
         finally
@@ -1926,7 +1972,7 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     var pay = DiamondDesktop.MainWindow.PaymentProblem;
     Check("PAYMENT - part and full payment are allowed", pay("500", 1000, "S-1") is null && pay("1000.00", 1000, "S-1") is null);
     Check("PAYMENT - zero, blank and text are refused", pay("0", 1000, "S-1") is not null && pay("", 1000, "S-1") is not null && pay("abc", 1000, "S-1") is not null);
-    Check("PAYMENT - more than outstanding is refused", pay("1000.01", 1000, "S-1") is not null);
+    Check("PAYMENT - more than outstanding is allowed", pay("1000.01", 1000, "S-1") is null);
     Check("PAYMENT - a paid invoice takes nothing", pay("1", 0, "S-1") is not null);
 
     var today = new DiamondDesktop.SaleLine { DealDate = DateTime.Today };

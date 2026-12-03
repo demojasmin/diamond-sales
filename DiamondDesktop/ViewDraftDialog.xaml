@@ -1,7 +1,7 @@
 <Window x:Class="DiamondDesktop.ViewDraftDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="View Draft" Width="980" Height="520" MinWidth="700" MinHeight="340"
+        Title="View Draft" Width="980" Height="680" MinWidth="700" MinHeight="340" MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
         Icon="{StaticResource AppIcon}"
         ShowInTaskbar="False" WindowStyle="SingleBorderWindow"
