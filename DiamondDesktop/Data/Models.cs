@@ -319,8 +319,11 @@ public class SalesInvoice : BaseModel
     // posted would otherwise PATCH the number back to NULL and un-post the invoice.
     [Column("invoice_no", ignoreOnInsert: true, ignoreOnUpdate: true)] public string? InvoiceNo { get; set; }
     [Column("invoice_date")] public DateOnly InvoiceDate { get; set; }
-    [Column("buyer_id")] public long BuyerId { get; set; }
+    [Column("buyer_id")] public long? BuyerId { get; set; }
     [Column("broker_id")] public long? BrokerId { get; set; }
+    // 0064: a name typed on this invoice only, used when buyer_id / broker_id is empty.
+    [Column("buyer_text")] public string? BuyerText { get; set; }
+    [Column("broker_text")] public string? BrokerText { get; set; }
     [Column("broker_pct")] public decimal BrokerPct { get; set; }
     [Column("terms_days")] public int TermsDays { get; set; }
     [Column("doc_type")] public string DocType { get; set; } = "BILL";
@@ -344,7 +347,7 @@ public class ImportedInvoice : BaseModel
     [PrimaryKey("invoice_id", false)] public long InvoiceId { get; set; }
     [Column("invoice_no")] public string? InvoiceNo { get; set; }
     [Column("invoice_date")] public DateOnly InvoiceDate { get; set; }
-    [Column("buyer_id")] public long BuyerId { get; set; }
+    [Column("buyer_id")] public long? BuyerId { get; set; }
     [Column("broker_id")] public long? BrokerId { get; set; }
     [Column("broker_pct")] public decimal BrokerPct { get; set; }
     [Column("terms_days")] public int TermsDays { get; set; }
@@ -453,7 +456,7 @@ public class VSalesLine : BaseModel
     [Column("invoice_no")] public string? InvoiceNo { get; set; }
     [Column("invoice_date")] public DateOnly InvoiceDate { get; set; }
     [Column("status")] public string Status { get; set; } = "";
-    [Column("buyer_id")] public long BuyerId { get; set; }
+    [Column("buyer_id")] public long? BuyerId { get; set; }
     [Column("created_by")] public Guid? CreatedBy { get; set; }
     [Column("grade_id")] public long GradeId { get; set; }
     [Column("grade_code")] public string GradeCode { get; set; } = "";
@@ -486,7 +489,7 @@ public class VInvoice : BaseModel
     [Column("invoice_id")] public long InvoiceId { get; set; }
     [Column("invoice_no")] public string? InvoiceNo { get; set; }
     [Column("invoice_date")] public DateOnly InvoiceDate { get; set; }
-    [Column("buyer_id")] public long BuyerId { get; set; }
+    [Column("buyer_id")] public long? BuyerId { get; set; }
     [Column("buyer_name")] public string BuyerName { get; set; } = "";
     [Column("credit_limit")] public decimal? CreditLimit { get; set; }
     [Column("broker_id")] public long? BrokerId { get; set; }
@@ -601,7 +604,7 @@ public class VReceivablesAgeing : BaseModel
 {
     [Column("invoice_id")] public long InvoiceId { get; set; }
     [Column("invoice_no")] public string? InvoiceNo { get; set; }
-    [Column("buyer_id")] public long BuyerId { get; set; }
+    [Column("buyer_id")] public long? BuyerId { get; set; }
     [Column("buyer_name")] public string BuyerName { get; set; } = "";
     [Column("outstanding")] public decimal Outstanding { get; set; }
     [Column("due_date")] public DateOnly DueDate { get; set; }

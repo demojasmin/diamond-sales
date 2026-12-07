@@ -102,13 +102,13 @@
             <TextBlock Text="BUYER *" Style="{StaticResource Field}"/>
             <ComboBox x:Name="BuyerBox" Height="34" DisplayMemberPath="Name" ui:FieldHint.Text="Select buyer"
                       SelectedItem="{Binding DealBuyer}" ui:PickerSearch.On="True"
-                      SelectionChanged="Buyer_Changed" AutomationProperties.Name="Buyer" AutomationProperties.HelpText="Required"/>
+                      SelectionChanged="Buyer_Changed" ui:PickerSearch.AddOnMiss="buyer" AutomationProperties.Name="Buyer" AutomationProperties.HelpText="Required"/>
           </StackPanel>
           <StackPanel Grid.Column="4">
             <TextBlock Text="BROKER" Style="{StaticResource Field}"/>
             <ComboBox x:Name="BrokerBox" Height="34" DisplayMemberPath="Name" ui:FieldHint.Text="Select broker"
                       SelectedItem="{Binding DealBroker}" ui:PickerSearch.On="True"
-                      SelectionChanged="Broker_Changed" AutomationProperties.Name="Broker"/>
+                      SelectionChanged="Broker_Changed" ui:PickerSearch.AddOnMiss="broker" AutomationProperties.Name="Broker"/>
           </StackPanel>
           <StackPanel Grid.Column="6">
             <TextBlock Text="BROKER %" Style="{StaticResource Field}"/>

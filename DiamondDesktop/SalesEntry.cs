@@ -232,6 +232,25 @@ public sealed record PartyRef(long Id, string Name, int? DefaultTermsDays = null
     public static readonly PartyRef NoBroker = new(0, "No broker");
 
     public bool IsNoBroker => Id == 0 && Name == "No broker";
+
+    /// <summary>
+    /// A name typed on one entry that the list does not have (Dec 2026, migration 0064). Never a
+    /// Master data record: it is saved as sales_invoice.buyer_text / broker_text with no id, and
+    /// is shown only on the entry it was typed on. Id 0, like No broker, which no real row uses.
+    /// </summary>
+    public static PartyRef Typed(string name) => new(0, name.Trim());
+
+    public bool IsTyped => Id == 0 && !IsNoBroker;
+
+    /// What is stored: the Master data id, or null for No broker and for a typed name.
+    public long? StoredId => Id == 0 ? null : Id;
+
+    /// The typed name to store, or null for a Master data party.
+    public string? StoredText => IsTyped ? Name : null;
+
+    /// The same party: the same record, or the same typed name.
+    public static bool Same(PartyRef? a, PartyRef? b) =>
+        a is not null && b is not null && a.Id == b.Id && a.StoredText == b.StoredText;
 }
 
 public abstract class Notifier : INotifyPropertyChanged
@@ -683,9 +702,10 @@ public sealed class SaleLine : Notifier
     /// and nothing else -- the due date is derived from terms, so including it would be counting
     /// the same fact twice.
     /// </summary>
-    public (DateOnly Date, long? Buyer, long? Broker, decimal Pct, int Terms, string Doc) DealKey =>
+    // The typed names too (0064): two buyers typed on the same day are two invoices, not one.
+    public (DateOnly Date, long? Buyer, long? Broker, decimal Pct, int Terms, string Doc, string? BuyerText, string? BrokerText) DealKey =>
         (DateOnly.FromDateTime(_dealInvoiceDate), _dealBuyer?.Id, _dealBroker?.Id,
-         _dealBrokerPct, Math.Max(_dealTermsDays, 0), _dealDocType);
+         _dealBrokerPct, Math.Max(_dealTermsDays, 0), _dealDocType, _dealBuyer?.StoredText, _dealBroker?.StoredText);
 
     /// <summary>Copies another line's deal onto this one. The drawer's Save, and a new row's default.</summary>
     public void TakeDealFrom(SaleLine other)
@@ -948,15 +968,15 @@ public sealed class InvoiceEntry : Notifier
             // Not in the reloaded list and known to be inactive: this invoice's own buyer, put back
             // on this invoice's own picker. Never for an active one that simply failed to reload --
             // that is a read problem, and inventing the row would hide it.
-            var buyer = Buyers.FirstOrDefault(x => x.Id == b.Id);
+            var buyer = b.IsTyped ? b : Buyers.FirstOrDefault(x => x.Id == b.Id);   // a typed name is in no list
             if (buyer is null && !b.Active) { Buyers.Add(b); buyer = b; }
-            if (buyer is not null) { _selectedBuyer = buyer; Buyer = buyer.Name; BuyerId = buyer.Id; }
+            if (buyer is not null) { _selectedBuyer = buyer; Buyer = buyer.Name; BuyerId = buyer.StoredId; }
         }
         if (_brokerWas is { } r)
         {
-            var broker = Brokers.FirstOrDefault(x => x.Id == r.Id);
+            var broker = r.IsTyped ? r : Brokers.FirstOrDefault(x => x.Id == r.Id);
             if (broker is null && !r.Active) { Brokers.Add(r); broker = r; }
-            if (broker is not null) { _selectedBroker = broker; Broker = broker.Name; BrokerId = broker.Id; }
+            if (broker is not null) { _selectedBroker = broker; Broker = broker.Name; BrokerId = broker.StoredId; }
         }
         _buyerWas = _brokerWas = null;
 
@@ -1008,7 +1028,7 @@ public sealed class InvoiceEntry : Notifier
         {
             Set(ref _selectedBuyer, value);
             Buyer = value?.Name;
-            BuyerId = value?.Id;
+            BuyerId = value?.StoredId;
             // Down onto every line, for the reason spelled out above the header fields.
             foreach (var line in Lines) line.DealBuyer = value;
             if (value?.DefaultTermsDays is { } terms && TermsDays == 0) TermsDays = terms;
@@ -1023,7 +1043,7 @@ public sealed class InvoiceEntry : Notifier
         {
             Set(ref _selectedBroker, value);
             Broker = value?.Name;
-            BrokerId = value?.Id;
+            BrokerId = value?.StoredId;
             foreach (var line in Lines) line.DealBroker = value;
             if (value?.DefaultBrokerPct is { } pct && BrokerPct == 0) BrokerPct = pct;
             Raise(nameof(Broker));
@@ -1193,8 +1213,8 @@ public sealed class InvoiceEntry : Notifier
                  !l.IsBlank       // the New row is not shown (Nov 2026); Add sale is where a line starts
               &&
                  (_filterDate is not { } d || l.DealDate.Date == d.Date)
-              && (_filterBuyer is not { } b || l.DealBuyer?.Id == b.Id)
-              && (_filterBroker is not { } r || l.DealBroker?.Id == r.Id)
+              && (_filterBuyer is not { } b || PartyRef.Same(l.DealBuyer, b))
+              && (_filterBroker is not { } r || PartyRef.Same(l.DealBroker, r))
               && (string.IsNullOrWhiteSpace(_filterType)
                   || string.Equals(l.DealDocType, _filterType, StringComparison.OrdinalIgnoreCase))
               && (_filterStatus is null || l.StatusGroup == _filterStatus))
@@ -1420,7 +1440,8 @@ public sealed class InvoiceEntry : Notifier
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<SaleLine>> GroupForApproval(IEnumerable<SaleLine> lines) =>
         // The date too (Nov 2026): a page prints one date, so two dates are two pages.
-        lines.GroupBy(l => (Buyer: l.DealBuyer?.Id, Broker: l.DealBroker?.Id, Date: l.DealDate.Date))
+        lines.GroupBy(l => (Buyer: l.DealBuyer?.Id, Broker: l.DealBroker?.Id, Date: l.DealDate.Date,
+                            BuyerText: l.DealBuyer?.StoredText, BrokerText: l.DealBroker?.StoredText))
              .Select(g => (IReadOnlyList<SaleLine>)g.ToList())
              .ToList();
 
@@ -1457,19 +1478,21 @@ public sealed class InvoiceEntry : Notifier
             var head = lines[0];
             return new DraftInvoice(
                 null, Guid.CreateVersion7(), DateOnly.FromDateTime(head.DealDate),
-                head.DealBuyer!.Id, head.DealBroker?.Id, head.DealBrokerPct,
+                head.DealBuyer!.StoredId, head.DealBroker?.StoredId, head.DealBrokerPct,
                 Math.Max(head.DealTermsDays, 0), head.DealDocType, currencyId,
                 lines.Select(l => new DraftLine(
                     l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
-                    l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList());
+                    l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList(),
+                head.DealBuyer.StoredText, head.DealBroker?.StoredText);
         }).ToList();
 
-    public DraftInvoice ToDraft(long buyerId, long currencyId) =>
+    public DraftInvoice ToDraft(long? buyerId, long currencyId) =>
         new(InvoiceId, ClientRef, DateOnly.FromDateTime(InvoiceDate), buyerId, BrokerId,
             BrokerPct, TermsDays, DocType, currencyId,
             RealLines.Select(l => new DraftLine(
                 l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
-                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList());
+                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList(),
+            _selectedBuyer?.StoredText, _selectedBroker?.StoredText);
 
     /// <summary>
     /// What stops the TICKED lines being acted on, or nothing.

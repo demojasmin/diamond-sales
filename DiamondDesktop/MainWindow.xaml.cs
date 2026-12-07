@@ -1279,11 +1279,13 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             Less1Pct = r.Less1Pct,
             Less2Pct = r.Less2Pct,
             Remark = r.Remark,
-            DealBuyer = _invoice.Buyers.FirstOrDefault(b => b.Id == r.BuyerId)
-                        ?? new PartyRef(r.BuyerId, inv?.BuyerName ?? "Imported buyer"),
+            // No id: a name typed on that invoice only (0064), kept as typed.
+            DealBuyer = r.BuyerId is { } buyerId
+                        ? _invoice.Buyers.FirstOrDefault(b => b.Id == buyerId) ?? new PartyRef(buyerId, inv?.BuyerName ?? "Imported buyer")
+                        : PartyRef.Typed(inv?.BuyerName ?? "Imported buyer"),
             DealBroker = inv?.BrokerId is { } brokerId
                         ? _invoice.Brokers.FirstOrDefault(b => b.Id == brokerId) ?? new PartyRef(brokerId, inv.BrokerName ?? "Broker")
-                        : null,
+                        : inv?.BrokerName is { Length: > 0 } typedBroker ? PartyRef.Typed(typedBroker) : null,
             DealBrokerPct = r.BrokerPct,
             DealTermsDays = inv?.TermsDays ?? 0,
             DealDocType = inv?.DocType ?? "BILL",
@@ -1327,12 +1329,15 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             var draft = new DraftInvoice(
                 invoiceId, Guid.NewGuid(),
                 deal is null ? inv.InvoiceDate : DateOnly.FromDateTime(deal.DealDate),
-                deal?.DealBuyer?.Id ?? inv.BuyerId,
-                deal is null ? inv.BrokerId : deal.DealBroker is { IsNoBroker: false } b ? b.Id : null,
+                deal?.DealBuyer is { } buyer ? buyer.StoredId : inv.BuyerId,
+                deal is null ? inv.BrokerId : deal.DealBroker?.StoredId,
                 deal?.DealBrokerPct ?? inv.BrokerPct,
                 deal?.DealTermsDays ?? inv.TermsDays,
                 deal?.DealDocType ?? inv.DocType,
-                Catalogue.BaseCurrencyId, lines.ToList());
+                Catalogue.BaseCurrencyId, lines.ToList(),
+                // 0064: the typed names travel with the ids; an invoice's own is kept when untouched.
+                deal?.DealBuyer is { } typedBuyer ? typedBuyer.StoredText : inv.BuyerId is null ? inv.BuyerName : null,
+                deal is null ? (inv.BrokerId is null ? inv.BrokerName : null) : deal.DealBroker?.StoredText);
             failure = (await Repo.EditPostedAsync(draft, reason)).Failure;
         }
 
@@ -1443,11 +1448,12 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         var draft = new DraftInvoice(
             invoiceId, Guid.CreateVersion7(), DateOnly.FromDateTime(deal.DealDate),
-            deal.DealBuyer.Id, deal.DealBroker?.Id, deal.DealBrokerPct,
+            deal.DealBuyer.StoredId, deal.DealBroker?.StoredId, deal.DealBrokerPct,
             Math.Max(deal.DealTermsDays, 0), deal.DealDocType, Catalogue.BaseCurrencyId,
             lines.Select(l => new DraftLine(
                 l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
-                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList());
+                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList(),
+            deal.DealBuyer.StoredText, deal.DealBroker?.StoredText);
         try { await Repo.SaveDraftAsync(draft); }
         catch (Exception ex) { return ex.Message; }
         _ = LoadInvoicesAsync();                        // the Invoices page and View Draft see it
@@ -1873,7 +1879,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                 // The line's own deal. An entry that wrote two invoices before it was closed has
                 // to come back writing two, or the row that differed silently joins the other.
                 l.DealBuyer?.Id, l.DealBroker?.Id, l.DealBrokerPct, l.DealTermsDays, l.DealDocType,
-                l.DealDate))]));
+                l.DealDate, l.DealBuyer?.StoredText, l.DealBroker?.StoredText))]));
     }
 
     /// <summary>
@@ -1924,8 +1930,11 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             entry.Lines.Add(new SaleLine
             {
                 LineKey        = l.LineKey,
-                DealBuyer      = l.BuyerId is { } bid ? entry.Buyers.FirstOrDefault(p => p.Id == bid) : null,
-                DealBroker     = l.BrokerId is { } rid ? entry.Brokers.FirstOrDefault(p => p.Id == rid) : null,
+                // A typed name (0064) is stored with id 0 and its text.
+                DealBuyer      = l.BuyerName is { Length: > 0 } bn ? PartyRef.Typed(bn)
+                               : l.BuyerId is { } bid ? entry.Buyers.FirstOrDefault(p => p.Id == bid) : null,
+                DealBroker     = l.BrokerName is { Length: > 0 } rn ? PartyRef.Typed(rn)
+                               : l.BrokerId is { } rid ? entry.Brokers.FirstOrDefault(p => p.Id == rid) : null,
                 DealBrokerPct  = l.DealBrokerPct,
                 DealTermsDays  = l.DealTermsDays,
                 DealDocType    = l.DealDocType ?? "BILL",
@@ -2558,7 +2567,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private async Task<bool> SaveCorrectionAsync()
     {
         if (_invoice.Validate() is { } error) { FocusFirstProblem(error); return false; }
-        if (_invoice.BuyerId is not { } buyerId) { Field(BuyerPicker, "Pick a buyer from the list"); return false; }
+        // SelectedBuyer, not BuyerId: a buyer typed on this invoice only (0064) has no id.
+        if (_invoice.SelectedBuyer is not { } chosenBuyer) { Field(BuyerPicker, "Pick a buyer from the list"); return false; }
         if (_invoice.InvoiceId is not { } id) return false;
         if (Catalogue.BaseCurrencyId == 0) { Say("No INR row in the currency table — an invoice cannot be priced without it"); return false; }
 
@@ -2577,11 +2587,12 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         var draft = new DraftInvoice(
             id, _invoice.ClientRef, DateOnly.FromDateTime(_invoice.InvoiceDate),
-            buyerId, _invoice.BrokerId, _invoice.BrokerPct, _invoice.TermsDays, _invoice.DocType,
+            chosenBuyer.StoredId, _invoice.BrokerId, _invoice.BrokerPct, _invoice.TermsDays, _invoice.DocType,
             Catalogue.BaseCurrencyId,
             _invoice.RealLines.Select(l => new DraftLine(
                 l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
-                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList());
+                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList(),
+            chosenBuyer.StoredText, _invoice.SelectedBroker?.StoredText);
 
         WriteResult result;
         try
@@ -3540,8 +3551,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         //
         // Re-pointing on every open costs nothing and means the lists can never be a screen behind
         // the entry they belong to.
-        PointAt(BuyerPicker, _invoice.Buyers);
-        PointAt(BrokerPicker, BrokerChoices());
+        // WithTyped: a name typed on this line only (Dec 2026) rides on a copy, never the shared list.
+        PointAt(BuyerPicker, PickerSearch.WithTyped(_invoice.Buyers, line.DealBuyer));
+        PointAt(BrokerPicker, PickerSearch.WithTyped(BrokerChoices(), line.DealBroker));
         PointAt(DocTypePicker, _invoice.DocTypes);
 
         // FORGET THE LAST LINE. One drawer serves every row, so these controls carry state that
@@ -3675,6 +3687,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
     private void SaveDeal_Click(object sender, RoutedEventArgs e)
     {
+        PickerSearch.Settle(BuyerPicker, BrokerPicker);   // a name typed and saved with Enter
         if (_dealLine is not { } line || DealDraft is not { } draft) return;
 
         // Checked HERE as well as on the line, because a drawer that accepts a value and then
@@ -4254,7 +4267,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         {
             // Their whole position, not just this invoice — the filters above do not narrow it,
             // because a part of what is owed is not what a collections call is about.
-            var mine = _receivables.Where(r => r.BuyerId == row.BuyerId).ToList();
+            // A typed buyer (0064) has no id: the same typed name is the same buyer.
+            var mine = _receivables.Where(r => r.BuyerId == row.BuyerId
+                                            && (r.BuyerId is not null || r.BuyerName == row.BuyerName)).ToList();
             var oldest = mine.MaxBy(r => r.DaysOverdue);
 
             PayInvoice.Text = $"Against {row.InvoiceNo} · {Money.Exact(row.Outstanding)} outstanding";
@@ -4433,13 +4448,18 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // list -- correctly, nothing NEW may be billed to it. But this invoice already was, and a
         // buyer that quietly empties itself on reopening is a draft that posts to nobody. Put it
         // back on this invoice alone, flagged so New does not inherit it.
-        entry.SelectedBuyer = entry.Buyers.FirstOrDefault(p => p.Id == inv.BuyerId)
-                              ?? Retired(entry.Buyers, new PartyRef(inv.BuyerId, inv.BuyerName,
-                                                                    inv.TermsDays, null, Active: false));
+        //
+        // A name typed on this invoice only (0064, no id) goes on this invoice's own list the same way.
+        entry.SelectedBuyer = inv.BuyerId is not { } buyerId
+            ? Retired(entry.Buyers, PartyRef.Typed(inv.BuyerName))
+            : entry.Buyers.FirstOrDefault(p => p.Id == buyerId)
+              ?? Retired(entry.Buyers, new PartyRef(buyerId, inv.BuyerName,
+                                                    inv.TermsDays, null, Active: false));
         entry.SelectedBroker = inv.BrokerId is { } brokerId
             ? entry.Brokers.FirstOrDefault(p => p.Id == brokerId)
               ?? Retired(entry.Brokers, new PartyRef(brokerId, inv.BrokerName ?? "(inactive broker)",
                                                      null, inv.BrokerPct, Active: false))
+            : inv.BrokerName is { Length: > 0 } typedBroker ? Retired(entry.Brokers, PartyRef.Typed(typedBroker))
             : null;
 
         // After the parties, so what was saved wins over what they default to.
@@ -4530,7 +4550,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         entry.InvoiceId = inv.InvoiceId;
 
-        if (entry.BuyerId is not { } buyerId) { Say("Pick a buyer"); return; }
+        if (entry.SelectedBuyer is not { } chosenBuyer) { Say("Pick a buyer"); return; }   // typed (0064) has no id
         if (Catalogue.BaseCurrencyId == 0)
         {
             Say("No INR row in the currency table — an invoice cannot be priced without it");
@@ -4539,11 +4559,12 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         var draft = new DraftInvoice(
             inv.InvoiceId, entry.ClientRef, DateOnly.FromDateTime(entry.InvoiceDate),
-            buyerId, entry.BrokerId, entry.BrokerPct, entry.TermsDays, entry.DocType,
+            chosenBuyer.StoredId, entry.BrokerId, entry.BrokerPct, entry.TermsDays, entry.DocType,
             Catalogue.BaseCurrencyId,
             entry.RealLines.Select(l => new DraftLine(
                 l.Grade!.GradeId, l.Size!.SizeId, l.GrossWeightCt, l.SelectionCt,
-                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList());
+                l.PricePerCt, l.ExRate, l.Less1Pct, l.Less2Pct, l.Remark)).ToList(),
+            chosenBuyer.StoredText, entry.SelectedBroker?.StoredText);
 
         WriteResult result;
         using (Busy(EditDraftButton, "Saving…", EditDraftButton, PrintBill, RecordReceipt, CancelInvoiceButton))
@@ -8291,6 +8312,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// Every SALE movement. Summed on the Stock report to say what has been sold out of the
     /// buckets on screen; the ledger and v_reconciliation read the same rows.
     private List<VStockMovement> _sales = [];
+    private List<VSalesLine>? _saleLines;
 
     /// <summary>
     /// The sieve columns the last imported stock sheet CARRIED, which is not the same thing as
@@ -8636,6 +8658,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // still stand. Only the two derived figures would be understated, and Read has already put
         // the failure in the status bar.
         if (await Read(Repo.SalesAsync) is { } sold) _sales = sold;
+        // The Sales report's own rows (every posted sales line), so SALES reads as it does (Dec 2026).
+        if (await Read(Repo.PostedSalesLinesAsync) is { } saleLines) _saleLines = saleLines;
 
         // The size tick-boxes are built once, from the catalogue, so a size added to the Size
         // Master appears here without this report knowing about it in advance.
@@ -9022,6 +9046,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             // figure describing a set that is no longer on screen, which is worse than a dash.
             ReportTotalStock.Text = ReportSales.Text = ReportOnHand.Text = "0.00 ct";
             ReportTotalStockAvg.Text = ReportSalesAvg.Text = ReportOnHandAvg.Text = "—";
+            ReportTotalStockValue.Text = ReportSalesValue.Text = ReportOnHandValue.Text = "—";
             ReportSalesNote.Text = "Nothing sold from these buckets";
             ReportBandScope.Text = "";
             return;
@@ -9491,14 +9516,23 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             .Where(m => shownGrades.Contains(m.GradeCode) && shownSizes.Contains(m.SizeCode))
             .ToList();
         decimal soldCt = sold.Sum(m => m.WeightCt);
+        decimal soldValue = sold.Where(m => m.PricePerCt is not null).Sum(m => m.WeightCt * m.PricePerCt!.Value);
+        decimal pricedCt = sold.Where(m => m.PricePerCt is not null).Sum(m => m.WeightCt);
 
-        // Average = price per carat weighted by carats (Dec 2026). On hand uses the sheet's own rates,
-        // Sales the price each line sold at (unpriced sales left out of the average), and Total the
-        // two together, the same way Total is on hand plus sales.
-        var priced = sold.Where(m => m.PricePerCt is not null).ToList();
-        decimal pricedCt = priced.Sum(m => m.WeightCt);
-        decimal soldValue = priced.Sum(m => m.WeightCt * m.PricePerCt!.Value);
-        static string Avg(decimal value, decimal ct) => ct == 0m ? "—" : $"{value / ct:N0} /ct";
+        // SALES = THE SALES REPORT (Dec 2026, on request): every posted sales line, whatever sizes
+        // and grades the sheet shows -- carats are Selection ct, value is the final Amount (after
+        // Less 1 / Less 2 and broker), and Avg rate is Amount / Selection, as the Sales report
+        // works it out for "All time". The movements above are only the fallback if those lines
+        // could not be read. TOTAL stays On hand + Sales.
+        if (_saleLines is { } lines)
+        {
+            soldCt = pricedCt = lines.Sum(l => l.SelectionCt);
+            soldValue = lines.Sum(l => l.Amount);
+        }
+        static string Avg(decimal value, decimal ct) => ct == 0m ? "—" : $"{Money.Exact(Math.Round(value / ct, 2))} / ct";
+        ReportOnHandValue.Text = Money.Exact(Math.Round(grandValue, 2));
+        ReportSalesValue.Text = Money.Exact(Math.Round(soldValue, 2));
+        ReportTotalStockValue.Text = Money.Exact(Math.Round(grandValue + soldValue, 2));
 
         ReportOnHand.Text = $"{grandWeight:N2} ct";
         ReportSales.Text = $"{soldCt:N2} ct";

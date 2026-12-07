@@ -414,21 +414,23 @@ Check("SALES-001 a complete line has no error", line.Error is null, line.Error);
         Check("MEMO - an older file without a date still reads", System.Text.Json.JsonSerializer
             .Deserialize<DiamondDesktop.Data.EntryStore.StoredLine>("{\"LineKey\":\"" + Guid.NewGuid() + "\",\"GrossWeightCt\":1,\"SelectionCt\":1,\"PricePerCt\":1,\"ExRate\":1,\"Less1Pct\":0,\"Less2Pct\":0}")?.DealDate is null);
     }
-    // Memo entry (Dec 2026): the memo list on disk, the print it starts from, and the printed page.
+    // Memo entry (Dec 2026): the memo record as the database keeps it (0065), the print it starts
+    // from, and the printed page. The table itself (numbering, sharing) is checked by 0065's own checks.
     {
         string file = Path.Combine(Path.GetTempPath(), $"memo-test-{Guid.NewGuid():N}.json");
         Environment.SetEnvironmentVariable("SOLITAIREDESK_MEMO", file);
         try
         {
             var k1 = Guid.NewGuid(); var k2 = Guid.NewGuid();
-            var memo = new DiamondDesktop.MemoEntry(Guid.NewGuid(), DiamondDesktop.MemoStore.NextNo(),
+            var memo = new DiamondDesktop.MemoEntry(Guid.NewGuid(), 1,
                 new DateTime(2026, 12, 1), 7, "KALPESH VALANI", null, null,
                 [new(k1, 1, 2, "NO II", "0.2", "II", "MIX", 0.39m, 1000m, 1m, "r1"),
                  new(k2, 1, 3, "MIX", "+11", null, null, 1.5m, 200m, 2m, null)]);
-            DiamondDesktop.MemoStore.Save(memo);
-            var back = DiamondDesktop.MemoStore.Load().Single();
-            Check("MEMO ENTRY - a saved memo reads back with both lines", back.ClientRef == memo.ClientRef && back.Lines.Count == 2 && back.MemoNo == "MEMO-0001");
-            Check("MEMO ENTRY - the next memo gets the next number", DiamondDesktop.MemoStore.NextNo() == 2);
+            // memo.doc is this JSON: a memo saved on one PC reads back the same on another.
+            var back = System.Text.Json.JsonSerializer.Deserialize<DiamondDesktop.MemoEntry>(
+                System.Text.Json.JsonSerializer.Serialize(memo))!;
+            Check("MEMO ENTRY - a saved memo reads back with both lines", back.ClientRef == memo.ClientRef && back.Lines.Count == 2 && back.MemoNo == "MEMO-0001"
+                  && back.Lines.SequenceEqual(memo.Lines));
             Check("MEMO ENTRY - amount is carats x price x ex rate", back.Lines[1].Amount == 600m);
             var p = DiamondDesktop.MemoStore.DefaultPrint(back) with { Pan = "AFBPV9328N", By = "HARESH BHAI" };
             Check("MEMO ENTRY - the print starts from the memo: buyer, date, its own lines",
@@ -477,11 +479,6 @@ Check("SALES-001 a complete line has no error", line.Error is null, line.Error);
                 Check("MEMO ENTRY - Chain joins related items and through each other (II +6.5/-6.5 and 1MB -6.5 one row)",
                     rows.Count == 3 && rows[0].Count == 3 && rows[1].Single().Item1 == "OW" && rows[2].Single().Item1 == "1BB");
             }
-            DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k1);
-            Check("MEMO ENTRY - deleting a line keeps the rest of the memo", DiamondDesktop.MemoStore.Load().Single().Lines.Single().LineKey == k2);
-            DiamondDesktop.MemoStore.RemoveLine(memo.ClientRef, k2);
-            Check("MEMO ENTRY - deleting the last line removes the memo", DiamondDesktop.MemoStore.Load().Count == 0);
-            Check("MEMO ENTRY - numbers keep counting after a delete", DiamondDesktop.MemoStore.NextNo() == 2);
 
             string? text = null, err = null, grouped = null, overridden = null, typedFigures = null, noDescription = null;
             var t = new Thread(() =>
@@ -2646,6 +2643,69 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     t0055.SetApartmentState(ApartmentState.STA);
     t0055.Start();
     t0055.Join();
+}
+
+// ── Buyer/Broker pickers keep a typed name on that entry only (Dec 2026, 0064) ──
+{
+    var tPick = new Thread(() =>
+    {
+        var known = new DiamondDesktop.PartyRef(7, "B U GEMS");
+        var shared = new System.Collections.ObjectModel.ObservableCollection<DiamondDesktop.PartyRef> { known };
+        var cb = new System.Windows.Controls.ComboBox { ItemsSource = shared };
+        DiamondDesktop.PickerSearch.SetOn(cb, true);
+        DiamondDesktop.PickerSearch.SetAddOnMiss(cb, "buyer");
+        // Loaded, as in the app: an unloaded picker's own view holds no items yet.
+        var host = new System.Windows.Window { Content = cb, Left = -10000, Top = -10000, Width = 200, Height = 80,
+                                               ShowActivated = false, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None };
+        host.Show();
+
+        cb.Text = "  b u gems ";
+        DiamondDesktop.PickerSearch.Settle(cb);
+        Check("PICKER - a typed name the list has picks that entry",
+              ReferenceEquals(cb.SelectedItem, known), cb.SelectedItem?.ToString());
+
+        cb.SelectedItem = null; cb.Text = "testing";
+        DiamondDesktop.PickerSearch.Settle(cb);
+        Check("PICKER - a new typed name is the selection, as typed, with no id",
+              cb.SelectedItem is DiamondDesktop.PartyRef { IsTyped: true, Name: "testing", StoredId: null, StoredText: "testing" },
+              cb.SelectedItem?.ToString());
+        Check("PICKER - and the shared list (every other picker, Master data) is untouched",
+              shared.Count == 1 && shared[0] == known, string.Join(",", shared));
+        host.Close();
+    });
+    tPick.SetApartmentState(ApartmentState.STA);
+    tPick.Start();
+    tPick.Join();
+}
+
+// The invoice it writes: no buyer_id, the typed names in buyer_text / broker_text, and two typed
+// buyers on the same day stay two invoices.
+{
+    var tInv = new Thread(() =>
+    {
+        var g = new DiamondDesktop.Data.Grade { GradeId = 5, Code = "NO II" };
+        var z = new DiamondDesktop.Data.SizeBucket { SizeId = 3, Code = "+6.5" };
+        var inv = new DiamondDesktop.InvoiceEntry();
+        inv.Lines.Clear();
+        DiamondDesktop.SaleLine Line(string buyer) => new()
+        {
+            Grade = g, Size = z, GrossWeightCt = 1m, SelectionCt = 1m, PricePerCt = 100m,
+            DealBuyer = DiamondDesktop.PartyRef.Typed(buyer), DealBroker = DiamondDesktop.PartyRef.Typed("Walk-in broker"),
+        };
+        inv.Lines.Add(Line("testing"));
+        inv.Lines.Add(Line("other"));
+        var drafts = inv.ToDrafts(1, inv.Lines);
+        Check("TYPED - two typed buyers are two invoices", drafts.Count == 2, drafts.Count.ToString());
+        Check("TYPED - the invoice carries the typed names and no ids",
+              drafts[0] is { BuyerId: null, BuyerText: "testing", BrokerId: null, BrokerText: "Walk-in broker" },
+              $"{drafts[0].BuyerId}/{drafts[0].BuyerText}/{drafts[0].BrokerId}/{drafts[0].BrokerText}");
+        Check("TYPED - No broker is still no broker, not a typed name",
+              !DiamondDesktop.PartyRef.NoBroker.IsTyped && DiamondDesktop.PartyRef.NoBroker.StoredText is null
+              && DiamondDesktop.PartyRef.NoBroker.StoredId is null);
+    });
+    tInv.SetApartmentState(ApartmentState.STA);
+    tInv.Start();
+    tInv.Join();
 }
 
 Console.WriteLine();

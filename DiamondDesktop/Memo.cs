@@ -2,6 +2,9 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using DiamondDesktop.Data;
+using Supabase.Postgrest.Attributes;
+using Supabase.Postgrest.Models;
+using static Supabase.Postgrest.Constants;
 
 namespace DiamondDesktop;
 
@@ -13,9 +16,9 @@ namespace DiamondDesktop;
 /// exactly the memo's carats and the ledger is untouched. Deleting a line is release_line on the
 /// same keys, so it gives back exactly what that line took, never more.
 ///
-/// The memos themselves are kept on this machine, one file per workspace, as the Sales entry is
-/// (EntryStore). No table, no migration.
-/// ponytail: local file, so a memo is listed only on the PC that made it; a memo table if several desks need the same list.
+/// The memos themselves are kept in the database (0065, Dec 2026), one row per memo, so every PC
+/// lists the same memos. They used to be a file on the PC that made them; that file is uploaded
+/// once and renamed *.uploaded.
 /// </summary>
 public sealed record MemoItem(
     Guid LineKey, long GradeId, long SizeId, string GradeCode, string SizeCode,
@@ -56,6 +59,15 @@ public sealed record MemoEntry(
     public string MemoNo => $"MEMO-{No:0000}";
 }
 
+/// One memo in public.memo (0065): the memo record, as JSON, under its own id and number.
+[Table("memo")]
+public class MemoRecord : BaseModel
+{
+    [PrimaryKey("client_ref", true)] public Guid ClientRef { get; set; }
+    [Column("memo_no")] public int MemoNo { get; set; }
+    [Column("doc")] public string Doc { get; set; } = "";
+}
+
 public static class MemoStore
 {
     private static string Path_ =>
@@ -77,26 +89,60 @@ public static class MemoStore
         return new File_(0, []);
     }
 
-    /// Thrown on failure: unlike a keystroke save, losing a memo record would strand its hold.
-    private static void Write(File_ f)
+    /// Every memo this account may see, after uploading any still on this PC from before 0065.
+    public static async Task<List<MemoEntry>> LoadAsync()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path_)!);
-        string temp = Path_ + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(f));
-        File.Move(temp, Path_, overwrite: true);
+        await UploadLocalAsync();
+        var rows = (await Db.Client.From<MemoRecord>().Get()).Models;
+        return [.. rows.Select(ToEntry).OfType<MemoEntry>()];
     }
 
-    public static List<MemoEntry> Load() => Read().Memos;
+    /// One memo as now saved, or null when it is gone.
+    public static async Task<MemoEntry?> FindAsync(Guid clientRef) =>
+        (await Db.Client.From<MemoRecord>().Filter("client_ref", Operator.Equals, clientRef.ToString()).Get())
+            .Models.Select(ToEntry).FirstOrDefault();
 
-    public static int NextNo() => Read().LastNo + 1;
-
-    /// Adds a new memo or replaces the one with the same ClientRef.
-    public static void Save(MemoEntry memo)
+    /// <summary>
+    /// Replaces the memo with the same ClientRef, or adds it. Returns it as recorded: a new memo
+    /// gets its number from the database (the next free one), so two PCs never share a number.
+    /// Thrown on failure: losing a memo record would strand its hold.
+    /// </summary>
+    public static async Task<MemoEntry> SaveAsync(MemoEntry memo)
     {
-        var f = Read();
-        int i = f.Memos.FindIndex(m => m.ClientRef == memo.ClientRef);
-        if (i >= 0) f.Memos[i] = memo; else f.Memos.Add(memo);
-        Write(f with { LastNo = Math.Max(f.LastNo, memo.No) });
+        string doc = JsonSerializer.Serialize(memo);
+        var row = (await Db.Client.From<MemoRecord>()
+                      .Filter("client_ref", Operator.Equals, memo.ClientRef.ToString())
+                      .Set(r => r.Doc, doc).Update()).Models.FirstOrDefault()
+               ?? (await Db.Client.From<MemoRecord>()
+                      .Insert(new MemoRecord { ClientRef = memo.ClientRef, MemoNo = memo.No, Doc = doc })).Models.FirstOrDefault()
+               ?? throw new InvalidOperationException("The database did not return the saved memo.");
+        return memo with { No = row.MemoNo };
+    }
+
+    /// The number lives in its column; the JSON's copy may be from before the database chose it.
+    private static MemoEntry? ToEntry(MemoRecord r)
+    {
+        try { return JsonSerializer.Deserialize<MemoEntry>(r.Doc) is { } m ? m with { ClientRef = r.ClientRef, No = r.MemoNo } : null; }
+        catch { return null; }   // an unreadable row is left out, not a crash
+    }
+
+    private static string? _uploadedFrom;
+
+    /// <summary>
+    /// The memos this PC kept in its file before 0065, uploaded once. Each keeps its number unless
+    /// another memo already has it. Save is update-or-insert, so an upload cut short simply finishes
+    /// next time. The file is renamed, not deleted.
+    /// </summary>
+    private static async Task UploadLocalAsync()
+    {
+        string path = Path_;
+        if (_uploadedFrom == path) return;
+        if (File.Exists(path))
+        {
+            foreach (var m in Read().Memos.OrderBy(m => m.No)) await SaveAsync(m);
+            File.Move(path, path + ".uploaded", overwrite: true);
+        }
+        _uploadedFrom = path;
     }
 
     /// A group's row: these lines as last printed (where they were), carats added up, the price
@@ -121,15 +167,14 @@ public static class MemoStore
     }
 
     /// Takes one line off its memo; the memo goes when its last line does.
-    public static void RemoveLine(Guid clientRef, Guid lineKey)
+    public static async Task RemoveLineAsync(Guid clientRef, Guid lineKey)
     {
-        var f = Read();
-        int i = f.Memos.FindIndex(m => m.ClientRef == clientRef);
-        if (i < 0) return;
-        var left = f.Memos[i].Lines.Where(l => l.LineKey != lineKey).ToList();
-        if (left.Count == 0) f.Memos.RemoveAt(i);
-        else f.Memos[i] = f.Memos[i] with { Lines = left, Adjusted = null };
-        Write(f);
+        if (await FindAsync(clientRef) is not { } m) return;
+        var left = m.Lines.Where(l => l.LineKey != lineKey).ToList();
+        if (left.Count == 0)
+            await Db.Client.From<MemoRecord>().Filter("client_ref", Operator.Equals, clientRef.ToString()).Delete();
+        else
+            await SaveAsync(m with { Lines = left, Adjusted = null });
     }
 
     /// The print as first offered: the memo itself, nothing adjusted yet.
@@ -298,13 +343,16 @@ public sealed class MemoRow
     public DateTime Date => Memo.Date;
     public string BuyerName => Memo.BuyerName;
     public string BrokerName => Memo.BrokerName ?? "No broker";
-    public string SizeShort => string.Join(", ", Lines.Select(l => SizeNames.Short(l.SizeCode)).Distinct());
-    public string GradeShort => string.Join(", ", Lines.Select(l => GradeNames.Short(l.GradeCode)).Distinct());
+    // A memo's own row shows Size, Grade and Remark only when it has one line (Dec 2026); with
+    // several, they are on the lines under it and the row leaves them empty.
+    private bool Several => Items is { Count: > 1 };
+    public string SizeShort => Several ? "" : string.Join(", ", Lines.Select(l => SizeNames.Short(l.SizeCode)).Distinct());
+    public string GradeShort => Several ? "" : string.Join(", ", Lines.Select(l => GradeNames.Short(l.GradeCode)).Distinct());
     public decimal MemoCt => Item?.WeightCt ?? Summary!.WeightCt;
     public decimal PricePerCt => Item?.PricePerCt ?? Summary!.PricePerCt;
     public decimal ExRate => Item?.ExRate ?? Summary!.ExRate;
     public decimal Amount => Item?.Amount ?? Summary!.Amount;
-    public string? Remark => Item is null ? Summary!.Remark : Item.Remark;
+    public string? Remark => Item is not null ? Item.Remark : Several ? null : Summary!.Remark;
 
     /// What the carats on this line are worth at the bucket's average cost (the page's summary).
     public decimal StockValue => Item is null ? 0 : Math.Round(Item.WeightCt * (Bucket?.AvgCost ?? 0m), 2);

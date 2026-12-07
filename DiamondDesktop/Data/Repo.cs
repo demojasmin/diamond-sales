@@ -4,8 +4,9 @@ using static Supabase.Postgrest.Constants;
 
 namespace DiamondDesktop.Data;
 
-public sealed record DraftInvoice(long? InvoiceId, Guid ClientRef, DateOnly InvoiceDate, long BuyerId,
-    long? BrokerId, decimal BrokerPct, int TermsDays, string DocType, long CurrencyId, List<DraftLine> Lines);
+public sealed record DraftInvoice(long? InvoiceId, Guid ClientRef, DateOnly InvoiceDate, long? BuyerId,
+    long? BrokerId, decimal BrokerPct, int TermsDays, string DocType, long CurrencyId, List<DraftLine> Lines,
+    string? BuyerText = null, string? BrokerText = null);   // 0064: typed names, used when the id is empty
 
 public sealed record DraftLine(long GradeId, long SizeId, decimal GrossWeightCt, decimal SelectionCt,
     decimal PricePerCt, decimal ExRate, decimal Less1Pct, decimal Less2Pct, string? Remark);
@@ -601,8 +602,10 @@ public static class Repo
 
         try
         {
-            var res = await Db.Client.Rpc("edit_posted_invoice", new Dictionary<string, object?>
+            var res = await Db.Client.Rpc("edit_posted_invoice_named", new Dictionary<string, object?>
             {
+                ["p_buyer_text"]   = d.BuyerText,
+                ["p_broker_text"]  = d.BrokerText,
                 ["p_invoice_id"]   = id,
                 ["p_invoice_date"] = D(d.InvoiceDate),
                 ["p_buyer_id"]     = d.BuyerId,
@@ -643,6 +646,8 @@ public static class Repo
                     InvoiceDate = d.InvoiceDate,
                     BuyerId = d.BuyerId,
                     BrokerId = d.BrokerId,
+                    BuyerText = d.BuyerText,
+                    BrokerText = d.BrokerText,
                     BrokerPct = d.BrokerPct,
                     TermsDays = d.TermsDays,
                     DocType = d.DocType,
@@ -667,6 +672,8 @@ public static class Repo
                     .Set(x => x.InvoiceDate, d.InvoiceDate)
                     .Set(x => x.BuyerId, d.BuyerId)
                     .Set(x => x.BrokerId, d.BrokerId)
+                    .Set(x => x.BuyerText!, d.BuyerText!)
+                    .Set(x => x.BrokerText!, d.BrokerText!)
                     .Set(x => x.BrokerPct, d.BrokerPct)
                     .Set(x => x.TermsDays, d.TermsDays)
                     .Set(x => x.DocType, d.DocType)

@@ -53,7 +53,8 @@ public static class EntryStore
         decimal ExRate, decimal Less1Pct, decimal Less2Pct, string? Remark,
         long? BuyerId = null, long? BrokerId = null, decimal DealBrokerPct = 0m,
         int DealTermsDays = 0, string? DealDocType = null,
-        DateTime? DealDate = null);   // the line's own date (Nov 2026); null in an older file
+        DateTime? DealDate = null,    // the line's own date (Nov 2026); null in an older file
+        string? BuyerName = null, string? BrokerName = null);   // a name typed on this line only (0064)
 
     public sealed record StoredEntry(
         Guid ClientRef, DateTime InvoiceDate, string? Buyer, string? Broker,
