@@ -142,13 +142,14 @@ public partial class MemoDialog : Window
             MemoDate.SelectedDate = p.Date;
             ThroughBox.Text = p.Through; BehalfBox.Text = p.OnBehalfOf; ByBox.Text = p.By;
             // A party since made inactive is still the one on the memo.
-            var buyer = _buyers.FirstOrDefault(b => b.Id == p.BuyerId);
+            // Id 0 is a name typed on this memo only (Dec 2026): matched by name, never by id.
+            var buyer = _buyers.FirstOrDefault(b => b.Id == p.BuyerId && (p.BuyerId != 0 || b.Name == p.To));
             if (buyer is null) _buyers.Add(buyer = new PartyRef(p.BuyerId, p.To));
             BuyerBox.SelectedItem = buyer;
             PartyRef? broker = null;
             if (p.BrokerId is long brokerId)
             {
-                broker = _brokers.FirstOrDefault(b => b.Id == brokerId);
+                broker = _brokers.FirstOrDefault(b => b.Id == brokerId && (brokerId != 0 || b.Name == p.Broker));
                 if (broker is null) _brokers.Add(broker = new PartyRef(brokerId, p.Broker));
             }
             BrokerBox.SelectedItem = broker;
@@ -498,11 +499,13 @@ public partial class MemoDialog : Window
     /// PREVIOUS, from the print adjustment: back to the memo as saved, to change its lines. The
     /// print adjustment's own edits are left behind -- the next Next starts the print from the memo.
     /// </summary>
-    private void Previous_Click(object sender, RoutedEventArgs e)
+    private async void Previous_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _mode != MemoMode.Print || _whole is null) return;
         LinesGrid.CancelEdit();
-        var saved = MemoStore.Load().FirstOrDefault(m => m.ClientRef == _whole.ClientRef) ?? _whole;
+        MemoEntry saved;
+        try { saved = await MemoStore.FindAsync(_whole.ClientRef) ?? _whole; }
+        catch { saved = _whole; }   // as last saved in this window
         Enter(MemoMode.Edit, saved, _shown);
     }
 
@@ -512,6 +515,7 @@ public partial class MemoDialog : Window
         LinesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
         CombineSame();
+        PickerSearch.Settle(BuyerBox, BrokerBox);   // a name typed and saved with Enter
 
         string? problem = Problem();
         Show(problem);
@@ -526,7 +530,7 @@ public partial class MemoDialog : Window
             // In the printed rows' order, each row with what was typed on it.
             var real = RealLines.ToHashSet();
             var printItems = _groups.SelectMany(g => g.Lines).Where(real.Contains).Distinct().Select(ToItem).ToList();
-            Print(buyer, broker, printItems, _groups.Select(g => g.ToRow()).Where(r => r.LineKeys.Count > 0).ToList());
+            await PrintAsync(buyer, broker, printItems, _groups.Select(g => g.ToRow()).Where(r => r.LineKeys.Count > 0).ToList());
             return;
         }
 
@@ -538,7 +542,7 @@ public partial class MemoDialog : Window
                 Adjusted = null,                    // the memo changed: the next print starts from it
             }
             : new MemoEntry(
-                Guid.NewGuid(), MemoStore.NextNo(), MemoDate.SelectedDate!.Value.Date,
+                Guid.NewGuid(), 0, MemoDate.SelectedDate!.Value.Date,   // 0: the database gives the number
                 buyer.Id, buyer.Name, broker?.Id, broker?.Name, items);
 
         _busy = true;
@@ -554,7 +558,7 @@ public partial class MemoDialog : Window
                 memo = Merge(_whole!, _adjusting!, edited);
                 problem = await UpdateHoldsAsync(_adjusting!, edited, memo);
             }
-            else problem = await HoldAsync(memo);
+            else (problem, memo) = await HoldAsync(memo);
         }
         finally
         {
@@ -571,7 +575,7 @@ public partial class MemoDialog : Window
         else DialogResult = true;
     }
 
-    private void Print(PartyRef buyer, PartyRef? broker, List<MemoItem> items, List<MemoPrintRow> rows)
+    private async Task PrintAsync(PartyRef buyer, PartyRef? broker, List<MemoItem> items, List<MemoPrintRow> rows)
     {
         var print = new MemoPrint(MemoDate.SelectedDate!.Value.Date, buyer.Id, buyer.Name,
             broker?.Id, broker?.Name ?? "", items,
@@ -584,9 +588,9 @@ public partial class MemoDialog : Window
         // Remembered with the memo, so a reprint comes out as this one did.
         try
         {
-            var saved = MemoStore.Load().FirstOrDefault(m => m.ClientRef == _whole!.ClientRef) ?? _whole!;
+            var saved = await MemoStore.FindAsync(_whole!.ClientRef) ?? _whole!;
             // A group's row on the page now reads what was printed.
-            MemoStore.Save(saved with { Adjusted = print });
+            await MemoStore.SaveAsync(saved with { Adjusted = print });
         }
         catch { /* the memo printed; only the remembered adjustment is lost */ }
         DialogResult = true;
@@ -613,7 +617,8 @@ public partial class MemoDialog : Window
     }
 
     /// Reserves every line, then records the memo. Any failure gives back what was already held.
-    private static async Task<string?> HoldAsync(MemoEntry memo)
+    /// Returns the memo as recorded: a new one gets its number from the database.
+    private static async Task<(string? Problem, MemoEntry Memo)> HoldAsync(MemoEntry memo)
     {
         for (int i = 0; i < memo.Lines.Count; i++)
         {
@@ -621,16 +626,15 @@ public partial class MemoDialog : Window
             if (await Repo.ReserveLineAsync(memo.ClientRef, l.LineKey, l.GradeId, l.SizeId, l.WeightCt) is { } refused)
             {
                 await Repo.ReleaseEntryAsync(memo.ClientRef);
-                return $"Line {i + 1} ({GradeNames.Short(l.GradeCode)} × {SizeNames.Short(l.SizeCode)}): {refused} Nothing was taken from stock.";
+                return ($"Line {i + 1} ({GradeNames.Short(l.GradeCode)} × {SizeNames.Short(l.SizeCode)}): {refused} Nothing was taken from stock.", memo);
             }
         }
-        try { MemoStore.Save(memo); }
+        try { return (null, await MemoStore.SaveAsync(memo)); }
         catch (Exception ex)
         {
             await Repo.ReleaseEntryAsync(memo.ClientRef);
-            return $"The memo could not be saved on this PC — {ex.Message}. Nothing was taken from stock.";
+            return ($"The memo could not be saved — {ex.Message}. Nothing was taken from stock.", memo);
         }
-        return null;
     }
 
     /// <summary>
@@ -689,11 +693,11 @@ public partial class MemoDialog : Window
                 return $"{GradeNames.Short(gone.GradeCode)} × {SizeNames.Short(gone.SizeCode)} could not go back to stock: {refused} Nothing was changed.";
             }
         }
-        try { MemoStore.Save(toSave); }
+        try { await MemoStore.SaveAsync(toSave); }
         catch (Exception ex)
         {
             await Undo();
-            return $"The memo could not be saved on this PC — {ex.Message}. Nothing was changed.";
+            return $"The memo could not be saved — {ex.Message}. Nothing was changed.";
         }
         return null;
     }

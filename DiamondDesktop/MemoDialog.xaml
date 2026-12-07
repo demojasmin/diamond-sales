@@ -143,13 +143,13 @@
           <StackPanel Grid.Column="2">
             <TextBlock Text="BUYER *" Style="{StaticResource Field}"/>
             <ComboBox x:Name="BuyerBox" Height="34" DisplayMemberPath="Name" ui:FieldHint.Text="Select buyer"
-                      ui:PickerSearch.On="True" SelectionChanged="Deal_Changed"
+                      ui:PickerSearch.On="True" ui:PickerSearch.AddOnMiss="buyer" SelectionChanged="Deal_Changed"
                       AutomationProperties.Name="Buyer" AutomationProperties.HelpText="Required"/>
           </StackPanel>
           <StackPanel Grid.Column="4">
             <TextBlock Text="BROKER" Style="{StaticResource Field}"/>
             <ComboBox x:Name="BrokerBox" Height="34" DisplayMemberPath="Name" ui:FieldHint.Text="Select broker"
-                      ui:PickerSearch.On="True" AutomationProperties.Name="Broker"/>
+                      ui:PickerSearch.On="True" ui:PickerSearch.AddOnMiss="broker" AutomationProperties.Name="Broker"/>
           </StackPanel>
         </Grid>
         <!-- PRINT ADJUSTMENT only: the memo pad's other header fields, printed as typed. -->
@@ -327,8 +327,7 @@
                                 Binding="{Binding WeightCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}"/>
             <DataGridTextColumn Header="Price/ct" Width="110*" MinWidth="110" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
                                 Binding="{Binding PricePerCt, StringFormat=N2, UpdateSourceTrigger=LostFocus}"/>
-            <DataGridTextColumn Header="Ex Rate" Width="66*" MinWidth="72" ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}" EditingElementStyle="{StaticResource NumEdit}"
-                                Binding="{Binding ExRate, UpdateSourceTrigger=LostFocus}"/>
+            <!-- No Ex Rate column on the memo pages (Dec 2026); a line keeps its ex rate, 1 by default. -->
             <DataGridTextColumn Header="Amount" Width="150*" MinWidth="150" IsReadOnly="True" HeaderStyle="{StaticResource AppNumericHeader}"
                                 Binding="{Binding Amount, StringFormat=N2, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
                                 ElementStyle="{StaticResource Num}"/>

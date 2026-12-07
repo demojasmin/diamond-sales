@@ -20,7 +20,7 @@ public partial class MainWindow
     /// Reads the memos on this PC and the Stock page's figures for their buckets.
     private async Task LoadMemosAsync()
     {
-        _memos = MemoStore.Load();
+        _memos = await Read(MemoStore.LoadAsync) ?? [];
         List<VStockPosition>? stock = _memos.Count == 0 ? [] : await Read(Repo.StockAsync);
         _memoStock = (stock ?? []).ToDictionary(s => (s.GradeId, s.SizeId));
         ShowMemoRows();
@@ -78,8 +78,8 @@ public partial class MainWindow
     private async void EditMemoRow_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not MemoRow row) return;
-        var memo = MemoStore.Load().FirstOrDefault(m => m.ClientRef == row.Memo.ClientRef);
-        if (memo is null) { Refuse($"{row.MemoNo} is no longer on this PC — it may have been deleted"); await LoadMemosAsync(); return; }
+        var memo = await Read(() => MemoStore.FindAsync(row.Memo.ClientRef));
+        if (memo is null) { Refuse($"{row.MemoNo} could not be read — it may have been deleted. Press Refresh."); await LoadMemosAsync(); return; }
 
         var dialog = new MemoDialog(_invoice.Buyers, _invoice.Brokers, memo, mode: MemoMode.Edit,
                                     onlyLines: row.Lines.Select(l => l.LineKey).ToList()) { Owner = this };
@@ -96,12 +96,15 @@ public partial class MainWindow
         if ((sender as FrameworkElement)?.Tag is not MemoRow row) return;
         var lines = row.Lines;
         decimal ct = lines.Sum(l => l.WeightCt);
-        string what = lines.Count == 1 ? $"{row.GradeShort} × {row.SizeShort}" : $"{lines.Count} lines ({row.GradeShort} · {row.SizeShort})";
+        // Listed from the lines: the memo's row leaves Size and Grade empty when it has several.
+        string sizes = string.Join(", ", lines.Select(l => SizeNames.Short(l.SizeCode)).Distinct());
+        string grades = string.Join(", ", lines.Select(l => GradeNames.Short(l.GradeCode)).Distinct());
+        string what = lines.Count == 1 ? $"{grades} × {sizes}" : $"{lines.Count} lines ({grades} · {sizes})";
         bool wholeMemo = lines.Count == row.Memo.Lines.Count;
         if (!AppDialog.Confirm(this, lines.Count == 1 ? "Delete memo line" : "Delete memo lines",
                 $"Delete {what} · {ct:N4} ct from {row.MemoNo}?",
                 $"{ct:N4} ct go back to stock.",
-                [("Memo", row.MemoNo), ("Buyer", row.BuyerName), ("Size", row.SizeShort), ("Grade", row.GradeShort), ("Carats", $"{ct:N4}")],
+                [("Memo", row.MemoNo), ("Buyer", row.BuyerName), ("Size", sizes), ("Grade", grades), ("Carats", $"{ct:N4}")],
                 wholeMemo ? "These are all the memo's lines, so the memo goes too." : null,
                 null, null, "Delete", "Keep"))
             return;
@@ -116,10 +119,10 @@ public partial class MainWindow
                                   done == 0 ? "Nothing was changed. Try again." : $"{done} of {lines.Count} line(s) were deleted before this. Try again for the rest.");
                 break;
             }
-            try { MemoStore.RemoveLine(row.Memo.ClientRef, l.LineKey); done++; }
+            try { await MemoStore.RemoveLineAsync(row.Memo.ClientRef, l.LineKey); done++; }
             catch (Exception ex)
             {
-                Refuse($"The carats went back to stock, but the memo list on this PC could not be updated — {ex.Message}");
+                Refuse($"The carats went back to stock, but the memo could not be updated — {ex.Message}");
                 break;
             }
         }

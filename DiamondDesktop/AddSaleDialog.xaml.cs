@@ -59,8 +59,9 @@ public partial class AddSaleDialog : Window
         DealFields.DataContext = _deal;
 
         // Filled from code, as every picker in this app is: PickerSearch wraps a local ItemsSource.
-        BuyerBox.ItemsSource = entry.Buyers;
-        BrokerBox.ItemsSource = new[] { PartyRef.NoBroker }.Concat(entry.Brokers).ToList();
+        // WithTyped: a name typed on this sale (Dec 2026) is on this dialog's own list, not the entry's.
+        BuyerBox.ItemsSource = PickerSearch.WithTyped(entry.Buyers, _deal.DealBuyer);
+        BrokerBox.ItemsSource = PickerSearch.WithTyped(new[] { PartyRef.NoBroker }.Concat(entry.Brokers).ToList(), _deal.DealBroker);
         TypeBox.ItemsSource = entry.DocTypes;
 
         // Edit sale: the deal's lines, as copies, so Cancel leaves the entry exactly as it was.
@@ -319,7 +320,8 @@ public partial class AddSaleDialog : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_added > 0) return;               // already added: a second press must not add them twice
+        if (_added > 0) return;
+        PickerSearch.Settle(BuyerBox, BrokerBox);   // a name typed and saved with Enter               // already added: a second press must not add them twice
         LinesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
 
@@ -389,6 +391,7 @@ public partial class AddSaleDialog : Window
     private async void SaveDraft_Click(object sender, RoutedEventArgs e)
     {
         if (_saveDraft is null || SavedAsDraft || _added > 0) return;
+        PickerSearch.Settle(BuyerBox, BrokerBox);   // a name typed and saved with Enter
         LinesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         LinesGrid.CommitEdit(DataGridEditingUnit.Row, true);
 

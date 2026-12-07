@@ -37,6 +37,76 @@ public static class PickerSearch
     public static void SetOn(DependencyObject d, bool value) => d.SetValue(OnProperty, value);
     public static bool GetOn(DependencyObject d) => (bool)d.GetValue(OnProperty);
 
+    /// <summary>
+    /// What the list holds, "buyer" or "broker" (Dec 2026). Set on a picker, a typed name is KEPT
+    /// on that entry only: one the list has is chosen, and one it does not have becomes a
+    /// PartyRef.Typed, chosen on this picker's own copy of the list. It is never added to Master
+    /// data or to any shared list, and it is hidden in the drop-down. No message is shown.
+    /// Without it nothing changes.
+    /// </summary>
+    public static readonly DependencyProperty AddOnMissProperty =
+        DependencyProperty.RegisterAttached("AddOnMiss", typeof(string), typeof(PickerSearch),
+            new PropertyMetadata(null, (d, _) => { if (d is ComboBox cb) cb.Loaded += HideTypedOnce; }));
+    public static void SetAddOnMiss(DependencyObject d, string? value) => d.SetValue(AddOnMissProperty, value);
+    public static string? GetAddOnMiss(DependencyObject d) => (string?)d.GetValue(AddOnMissProperty);
+
+    /// <summary>
+    /// The list to give a picker for an entry: the shared list itself, or, when the entry carries a
+    /// typed name, a copy with that name added so the box can show it. The shared list never gets it.
+    /// </summary>
+    public static IEnumerable WithTyped(IEnumerable list, PartyRef? own) =>
+        own is { IsTyped: true } ? list.Cast<object>().Append(own).ToList() : list;
+
+    /// <summary>
+    /// Makes what is typed in the box its selection: the list's own item when the name is there
+    /// (case and outer spaces ignored), otherwise a typed name on this picker alone. Runs on
+    /// leaving the box; Save calls Settle so Enter-to-save gets it too.
+    /// </summary>
+    private static void Commit(ComboBox cb)
+    {
+        if (cb.GetValue(AddOnMissProperty) is not string) return;
+
+        string typed = (cb.Text ?? "").Trim();
+        if (typed.Length == 0 || Same(Text(cb, cb.SelectedItem), typed)) return;
+
+        var source = ((IEnumerable?)View(cb)?.SourceCollection ?? cb.ItemsSource ?? cb.Items).Cast<object>().ToList();
+        if (source.FirstOrDefault(i => i is not PartyRef { IsTyped: true } && Same(Text(cb, i), typed)) is { } hit)
+        {
+            if (View(cb) is { } v && v.Filter is not null) { v.Filter = null; v.Refresh(); }
+            cb.SelectedItem = hit;
+            return;
+        }
+
+        // ITS OWN COPY, never the list it was given: that list is shared with every other picker
+        // and entry. An earlier typed name on this picker is replaced, not kept alongside.
+        var made = PartyRef.Typed(typed);
+        var own = source.Where(o => o is not PartyRef { IsTyped: true }).Append(made).ToList();
+        cb.ItemsSource = own;
+        cb.SelectedItem = made;
+    }
+
+    /// <summary>Makes what was typed in these pickers their selection, before a form is checked.
+    /// Save and Next call it: Enter can save without the box ever losing focus.</summary>
+    public static void Settle(params ComboBox[] pickers)
+    {
+        foreach (var cb in pickers) Commit(cb);
+    }
+
+    /// A typed name is on the picker's list only so it can be its selection: hidden in the drop-down.
+    private static void HideTypedOnce(object sender, RoutedEventArgs e)
+    {
+        var cb = (ComboBox)sender;
+        cb.Loaded -= HideTypedOnce;
+        var hide = new DataTrigger { Binding = new Binding(nameof(PartyRef.IsTyped)), Value = true };
+        hide.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed));
+        var style = new Style(typeof(ComboBoxItem), cb.ItemContainerStyle ?? cb.TryFindResource(typeof(ComboBoxItem)) as Style);
+        style.Triggers.Add(hide);
+        cb.ItemContainerStyle = style;
+    }
+
+    private static bool Same(string a, string b) =>
+        string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
     /// The view this behaviour created for a control, so a later ItemsSource assignment can be
     /// told apart from its own wrapping and not wrapped twice.
     private static readonly DependencyProperty OwnedViewProperty =
@@ -277,6 +347,16 @@ public static class PickerSearch
 
         cb.LostFocus += (_, _) =>
         {
+            // BUYER AND BROKER (Dec 2026): what was typed is kept, never swapped for the last pick.
+            if (cb.GetValue(AddOnMissProperty) is string && (cb.Text ?? "").Trim().Length > 0)
+            {
+                string kept = cb.Text ?? "";
+                Commit(cb);
+                if (View(cb) is { } v && v.Filter is not null) { v.Filter = null; v.Refresh(); }
+                PutBack(cb, cb.SelectedItem is null ? kept : cb.Text ?? "");
+                return;
+            }
+
             // Leaving puts back what is actually chosen and discards whatever was typed to find it,
             // so the box never sits reading one thing while the form holds another.
             if (cb.SelectedItem is null && cb.GetValue(LastPickProperty) is { } last)
@@ -559,6 +639,19 @@ public static class PickerSearch
         // Counted before it is applied: a filter that hides every row is worse than no filter.
         bool any = false;
         foreach (object? o in (IEnumerable)view) if (Hit(o)) { any = true; break; }
+
+        // BUYER AND BROKER (Dec 2026, on request): a name that matches nothing closes the list
+        // instead of offering every unrelated name, and the typed name stays (see Commit).
+        // Other pickers keep showing the whole list, as before.
+        if (cb.GetValue(AddOnMissProperty) is string && !any)
+        {
+            view.Filter = _ => false;
+            view.Refresh();
+            cb.IsDropDownOpen = false;
+            PutBack(cb, raw);
+            Caret(cb);
+            return;
+        }
 
         view.Filter = any ? o => Hit(o) : null;
         view.Refresh();
