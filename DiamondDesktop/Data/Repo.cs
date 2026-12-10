@@ -202,6 +202,42 @@ public static class Repo
             .Filter(SizeCodeColumn, Operator.Equals, sizeCode)
             .Order("movement_date", Ordering.Descending).Order(MovementIdColumn, Ordering.Descending));
 
+    /// Every held line, sales entries and memos alike. What v_stock_position adds up as reserved_ct.
+    public static async Task<List<StockReservation>> ReservationsAsync() =>
+        await AllPagesAsync(() => Db.Client.From<StockReservation>()
+            .Order("reservation_id", Ordering.Ascending));
+
+    /// The sale lines behind sales_line movements, so the Stock history can name the invoice and
+    /// buyer instead of "sales_line #id". Read only; in chunks to keep the URL short.
+    public static async Task<List<VSalesLine>> SaleLinesAsync(IReadOnlyCollection<long> lineIds)
+    {
+        var all = new List<VSalesLine>();
+        foreach (var chunk in lineIds.Distinct().Chunk(150))
+            all.AddRange(await AllPagesAsync(() => Db.Client.From<VSalesLine>()
+                .Filter("line_id", Operator.In, chunk.Cast<object>().ToList())
+                .Order("line_id", Ordering.Ascending)));
+        return all;
+    }
+
+    /// Invoices by id, cancelled ones included (v_invoice leaves those out), so the Stock history
+    /// can name the invoice a cancellation or correction belongs to.
+    public static async Task<List<SalesInvoice>> InvoicesByIdAsync(IReadOnlyCollection<long> ids)
+    {
+        var all = new List<SalesInvoice>();
+        foreach (var chunk in ids.Distinct().Chunk(150))
+            all.AddRange(await AllPagesAsync(() => Db.Client.From<SalesInvoice>()
+                .Filter("invoice_id", Operator.In, chunk.Cast<object>().ToList())
+                .Order("invoice_id", Ordering.Ascending)));
+        return all;
+    }
+
+    /// Every conversion movement (both halves). stock_movement keeps only the other GRADE of a
+    /// conversion; its other half carries the size, so the history pairs them up to show From and To.
+    public static async Task<List<VStockMovement>> ConversionsAsync() =>
+        await AllPagesAsync(() => Db.Client.From<VStockMovement>()
+            .Filter("ref_type", Operator.Equals, "conversion")
+            .Order(MovementIdColumn, Ordering.Descending));
+
     /// <summary>
     /// Manual adjustments -- the corrections someone typed, as opposed to the movements a sale or
     /// an import wrote. Read from the TABLE rather than v_stock_movement because the view does not
@@ -859,11 +895,12 @@ public static class Repo
     /// generate it once and pass it on both tries.
     /// </param>
     public static async Task<WriteResult> ConvertAsync(long fromGrade, long fromSize, long toGrade, long toSize,
-        decimal weightCt, decimal? price, Guid? clientRef = null)
+        decimal weightCt, decimal? price, Guid? clientRef = null, string? remark = null)
     {
+        bool noted = !string.IsNullOrWhiteSpace(remark);
         try
         {
-            var res = await Db.Client.Rpc("convert_stock", new Dictionary<string, object?>
+            var args = new Dictionary<string, object?>
             {
                 ["p_from_grade_id"] = fromGrade,
                 ["p_from_size_id"] = fromSize,
@@ -873,8 +910,14 @@ public static class Repo
                 ["p_price_per_ct"] = price,
                 ["p_date"] = D(Today),
                 ["p_client_ref"] = (clientRef ?? Guid.NewGuid()).ToString()
-            });
-            return Outcome(res.Content);
+            };
+            // Sent only when there is one, so a database without 0067 still converts.
+            if (noted) args["p_remark"] = remark!.Trim();
+            return Outcome((await Db.Client.Rpc("convert_stock", args)).Content);
+        }
+        catch (Exception e) when (noted && IsMissingFunction(e))
+        {
+            return new WriteResult("Nothing was converted: this database cannot save a conversion remark yet (update 0067). Clear the remark to convert without one.");
         }
         catch (Exception e) { return Wrote(e); }
     }

@@ -461,6 +461,58 @@ Check("SALES-001 a complete line has no error", line.Error is null, line.Error);
                     && DiamondDesktop.MemoStore.GroupHead(printed, [back.Lines[1]]).WeightCt == 1.5m);
             }
             {
+                // MEMO STOCK (Dec 2026): Total = Sales + Memo + On hand, through a memo's whole life.
+                // The holds follow reserve_line / release_line: a line may not exceed what is available.
+                var ledger = new Dictionary<(long Grade, long Size), decimal> { [(1, 1)] = 10m, [(1, 2)] = 5m };
+                var held = new Dictionary<(Guid Ref, Guid Key), (long Grade, long Size, decimal Ct)>();
+                decimal Reserved(long g, long s) => held.Values.Where(h => (h.Grade, h.Size) == (g, s)).Sum(h => h.Ct);
+                bool Reserve(Guid r, DiamondDesktop.MemoItem l)
+                {
+                    decimal own = held.TryGetValue((r, l.LineKey), out var o) && (o.Grade, o.Size) == (l.GradeId, l.SizeId) ? o.Ct : 0m;
+                    if (ledger[(l.GradeId, l.SizeId)] - Reserved(l.GradeId, l.SizeId) + own < l.WeightCt) return false;
+                    held[(r, l.LineKey)] = (l.GradeId, l.SizeId, l.WeightCt);
+                    return true;
+                }
+                DiamondDesktop.MemoItem Line(Guid key, long size, decimal ct) => new(key, 1, size, "G", $"S{size}", null, null, ct, 999m, 1m, null);
+                var memoList = new List<DiamondDesktop.MemoEntry>();
+                const decimal sales = 20m;
+                (decimal Hand, decimal Memo, decimal Total, decimal Value) Now()
+                {
+                    var pos = ledger.Select(b => new DiamondDesktop.Data.VStockPosition { GradeId = b.Key.Grade, SizeId = b.Key.Size, GradeCode = "G", SizeCode = $"S{b.Key.Size}",
+                        LedgerCt = b.Value, ReservedCt = Reserved(b.Key.Grade, b.Key.Size), BalanceCt = b.Value - Reserved(b.Key.Grade, b.Key.Size) });
+                    var memoHeld = DiamondDesktop.MemoStore.HeldByMemos(held.Select(h => new DiamondDesktop.Data.StockReservation
+                        { ClientRef = h.Key.Ref, GradeId = h.Value.Grade, SizeId = h.Value.Size, WeightCt = h.Value.Ct }), memoList);
+                    var r = DiamondDesktop.MainWindow.OnHandAndMemo(pos, memoHeld, (_, s) => s == "S1" ? 100m : 300m);
+                    return (r.HandCt, r.MemoCt, r.HandCt + r.MemoCt + sales, r.HandValue + r.MemoValue);
+                }
+                var start = Now();
+                var x = Guid.NewGuid(); var y = Guid.NewGuid();
+                var made = memo with { Lines = [Line(x, 1, 6m), Line(y, 1, 4m)] };
+                bool ok = made.Lines.All(l => Reserve(made.ClientRef, l)); memoList.Add(made);
+                var created = Now();
+                Check("MEMO STOCK - creating a memo moves carats from On hand to Memo; Total and its value stay",
+                    ok && start == (15m, 0m, 35m, 2500m) && created == (5m, 10m, 35m, 2500m), $"{start} -> {created}");
+
+                // All 10 ct are on this memo: 3 ct move from the second line to the first, in that order on screen.
+                var edit = made with { Lines = [Line(x, 1, 9m), Line(y, 1, 1m)] };
+                var order = DiamondDesktop.MemoStore.HoldOrder(made.Lines, edit.Lines);
+                ok = order[0].LineKey == y && order.All(l => Reserve(made.ClientRef, l)); memoList[0] = edit;
+                Check("MEMO STOCK - carats moved between a memo's lines are not refused, and no figure moves", ok && Now() == created, $"{Now()}");
+
+                // Less on one line, the other moved to another size.
+                edit = made with { Lines = [Line(x, 1, 2m), Line(y, 2, 3m)] };
+                ok = DiamondDesktop.MemoStore.HoldOrder(memoList[0].Lines, edit.Lines).All(l => Reserve(made.ClientRef, l)); memoList[0] = edit;
+                Check("MEMO STOCK - editing carats and size moves On hand and Memo together; Total stays",
+                    ok && Now() == (10m, 5m, 35m, 2500m), $"{Now()}");
+
+                foreach (var k in held.Keys.ToList()) held.Remove(k);
+                memoList[0] = edit with { DeletedAt = DateTime.Now };
+                Check("MEMO STOCK - deleting the memo puts everything back as it started", Now() == start, $"{Now()}");
+
+                Reserve(Guid.NewGuid(), Line(Guid.NewGuid(), 1, 2m));
+                Check("MEMO STOCK - a sales entry's hold is not counted as memo stock", Now() is { Memo: 0m, Hand: 13m }, $"{Now()}");
+            }
+            {
                 // Add memo: the same grade and size typed twice become one line
                 var a = new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 1000m, Remark = "x" };
                 var b = new DiamondDesktop.MemoLine { WeightCt = 1m, PricePerCt = 2000m, Remark = "y" };
@@ -2588,6 +2640,42 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
                    "Conversion out:conversion", "Adjustment:adjust", "Rejection hold:rejection"]),
               string.Join(", ", toned.Select(h => $"{h.Kind}:{h.Tone}")));
 
+        var at = new DateTime(2026, 12, 8, 10, 0, 0);
+        var cOut = new DiamondDesktop.Data.VStockMovement { MovementId = 50, MovementType = "CONVERT_OUT", RefType = "conversion", GradeCode = "1MB", SizeCode = "+6.5", CounterpartyGradeCode = "1BB", WeightCt = 2m, CreatedAt = at };
+        var cIn  = new DiamondDesktop.Data.VStockMovement { MovementId = 51, MovementType = "CONVERT_IN",  RefType = "conversion", GradeCode = "1BB", SizeCode = "+11",  CounterpartyGradeCode = "1MB", WeightCt = 2m, CreatedAt = at };
+        var look = new DiamondDesktop.MainWindow.HistoryLookups(
+            new Dictionary<long, long> { [9] = 500 },
+            new Dictionary<long, (string, string)> { [500] = ("INV-2026-00036", "ABC EXPORTS"), [18119] = ("INV-2026-00031", "B U GEMS") },
+            [cOut, cIn]);
+        string R(string type, string? rt, long? id = null, string? reason = null) => DiamondDesktop.MainWindow.HistoryReason(
+            new DiamondDesktop.Data.VStockMovement { MovementType = type, RefType = rt, RefId = id, Reason = reason }, look);
+        string rOut = DiamondDesktop.MainWindow.HistoryReason(cOut, look);
+        string rIn = DiamondDesktop.MainWindow.HistoryReason(cIn, look);
+        Check("HISTORY REASON - a conversion names From and To, grade and size, on both halves",
+              rOut == "Converted from 1MB (+6.5) to 1BB (+11)" && rIn == rOut, $"{rOut} | {rIn}");
+        cOut.PricePerCt = 37710m; cIn.PricePerCt = 37710m;
+        var convRows = DiamondDesktop.MainWindow.StockHistoryRows([cOut, cIn], look: look);
+        var plain = DiamondDesktop.MainWindow.StockHistoryRows([new DiamondDesktop.Data.VStockMovement { MovementId = 1, MovementType = "ADJUST" }]);
+        Check("HISTORY COLUMNS - From names a conversion's source on both halves, Price/ct shows the ledger price",
+              convRows.All(r => r.From == "1MB (+6.5)" && r.Price == "37,710.00") && plain[0].From == "" && plain[0].Price == "—",
+              string.Join(" | ", convRows.Select(r => $"{r.From} {r.Price}")) + $" | [{plain[0].From}] {plain[0].Price}");
+        var reasons = new[]
+        {
+            (R("SALE", "sales_line", 9), "Sold to ABC EXPORTS on invoice INV-2026-00036"),
+            (R("SALE", "sales_line", 9, "Edit of invoice INV-2026-00036: wrong weight"), "Sold to ABC EXPORTS on invoice INV-2026-00036 · invoice edited, reason: wrong weight"),
+            (R("REJECTION", "sales_line", 9), "Rejected by ABC EXPORTS on invoice INV-2026-00036 (recorded only, stock not reduced)"),
+            (R("ADJUST", "cancel", 18119, "Reversal of invoice 18119: Line removed from Sales entry"), "Invoice INV-2026-00031 (B U GEMS) cancelled · carats back to stock · reason: Line removed from Sales entry"),
+            (R("ADJUST", "rejection_hold", 500, "0055: rejection deducted under the old rule, kept out of stock pending review (invoice MIG-6)"), "Rejected carats kept out of stock for review · invoice INV-2026-00036 (ABC EXPORTS)"),
+            (R("ADJUST", "import_edit", 500, "Edit of invoice INV-2026-00036: count"), "Imported invoice INV-2026-00036 (ABC EXPORTS) corrected · reason: count"),
+            (R("INTAKE", "rough_intake", 1238), "Rough stock bought and taken in (Intake & movements)"),
+            (R("INTAKE", "stock_import", 7), "Opening stock imported from the stock sheet"),
+            (R("ADJUST", "manual", null, "repair loss"), "Manual correction: repair loss"),
+            (R("ADJUST", null), "Stock correction"),
+        };
+        var badReasons = reasons.Where(x => x.Item1 != x.Item2).Select(x => $"[{x.Item1}] != [{x.Item2}]").ToList();
+        Check("HISTORY REASON - every stock type reads in plain words, no raw ref codes or ids",
+              badReasons.Count == 0 && reasons.All(x => !x.Item1.Contains("sales_line") && !x.Item1.Contains("0055")), string.Join(" | ", badReasons));
+
         var mb = DiamondDesktop.MainWindow.ParseMergeBreakdown(
             "2026-10-13;COL,-6.5,3.17;FL,-6.5,17.27;NO II,-6.5,127.71;COL,+11,42.14;NO II,+11,220.29");
         Check("II SPLIT - the merge snapshot reads back: date, and FL / II / Color per size",
@@ -2634,7 +2722,7 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
         Check("ADJUST - taking carats out needs no rate", RateErr(-0.03m, "") is null && RateErr(-0.40m, null) is null);
 
         Check("HISTORY - the reason names the grade, the typed reason and the reference",
-              hist[0].Reason == "FL · repair loss · manual" && hist[3].Reason == "FL · stock_import #7", hist[0].Reason);
+              hist[0].Reason == "FL · Manual correction: repair loss" && hist[3].Reason == "FL · Opening stock imported from the stock sheet", hist[0].Reason);
 
         DiamondDesktop.Catalogue.Grades.Clear(); DiamondDesktop.Catalogue.AllSizes.Clear();
         foreach (var g in gradesBefore) DiamondDesktop.Catalogue.Grades.Add(g);
@@ -2706,6 +2794,60 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     tInv.SetApartmentState(ApartmentState.STA);
     tInv.Start();
     tInv.Join();
+}
+
+// ── Conversion picks the size before the grade (Dec 2026) ──
+{
+    var tKeep = new Thread(() =>
+    {
+        var g = DiamondDesktop.Catalogue.Grades[0];
+        var offered = DiamondDesktop.Catalogue.SizesFor(g);
+        var gradeBox = new System.Windows.Controls.ComboBox { ItemsSource = new[] { g } };
+        var sizeBox = new System.Windows.Controls.ComboBox { ItemsSource = offered, SelectedItem = offered[^1] };
+        gradeBox.SelectedItem = g;
+        DiamondDesktop.MainWindow.KeepSize(gradeBox, sizeBox);
+        Check("CONVERT - picking the grade keeps the size already chosen",
+              offered.Count > 1 && sizeBox.SelectedItem == (object)offered[^1]);
+        var other = new DiamondDesktop.Data.SizeBucket { SizeId = -1 };
+        sizeBox.ItemsSource = new[] { other }; sizeBox.SelectedItem = other;
+        DiamondDesktop.MainWindow.KeepSize(gradeBox, sizeBox);
+        Check("CONVERT - a size the grade does not come in is cleared, not swapped", sizeBox.SelectedItem is null);
+    });
+    tKeep.SetApartmentState(ApartmentState.STA);
+    tKeep.Start();
+    tKeep.Join();
+}
+
+// ── Sales entry Buyer/Broker fit their longest name (Dec 2026) ──
+// FitColumn sets MinWidth as well as Width, so the grid cannot squeeze the column back.
+{
+    var tCol = new Thread(() =>
+    {
+        var buyer = new System.Windows.Controls.DataGridTextColumn { Header = "Buyer", Width = new System.Windows.Controls.DataGridLength(110), MinWidth = 110 };
+        var grid = new System.Windows.Controls.DataGrid { AutoGenerateColumns = false, ItemsSource = new[] { "x" } };
+        grid.Columns.Add(buyer);
+        for (int i = 0; i < 4; i++)
+            grid.Columns.Add(new System.Windows.Controls.DataGridTextColumn { Header = "S" + i, MinWidth = 150,
+                Width = new System.Windows.Controls.DataGridLength(1, System.Windows.Controls.DataGridLengthUnitType.Star) });
+        var host = new System.Windows.Window { Content = grid, Left = -10000, Top = -10000, Width = 500, Height = 200,
+                                               ShowActivated = false, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None };
+        host.Show(); host.UpdateLayout();
+
+        // A plain Width is undone the next time the grid's room changes (window resized, a
+        // scrollbar appears): an overflowing grid shrinks non-star columns back to their MinWidth.
+        // Set while the grid is hidden (the lines load behind the Dashboard), then shown and resized.
+        grid.Visibility = System.Windows.Visibility.Collapsed; host.UpdateLayout();
+        DiamondDesktop.MainWindow.FitColumn(buyer, 110, 260);
+        grid.Visibility = System.Windows.Visibility.Visible; host.UpdateLayout();
+        host.Width = 480; host.UpdateLayout();
+        Check("WIDTH - FitColumn widens the column to the longest name and holds it", Math.Abs(buyer.ActualWidth - 260) < 1, buyer.ActualWidth.ToString());
+        DiamondDesktop.MainWindow.FitColumn(buyer, 110, 60); host.UpdateLayout();
+        Check("WIDTH - and narrows it back, never below its own minimum", Math.Abs(buyer.ActualWidth - 110) < 1, buyer.ActualWidth.ToString());
+        host.Close();
+    });
+    tCol.SetApartmentState(ApartmentState.STA);
+    tCol.Start();
+    tCol.Join();
 }
 
 Console.WriteLine();

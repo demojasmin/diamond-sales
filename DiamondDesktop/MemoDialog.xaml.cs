@@ -668,23 +668,23 @@ public partial class MemoDialog : Window
 
         async Task Undo()
         {
-            foreach (var key in done)
+            // Last change first, so each one finds the carats the next had taken.
+            foreach (var key in Enumerable.Reverse(done))
                 if (was.TryGetValue(key, out var old))
                     await Repo.ReserveLineAsync(before.ClientRef, key, old.GradeId, old.SizeId, old.WeightCt);
                 else
                     await Repo.ReleaseLineAsync(before.ClientRef, key);
         }
 
-        for (int i = 0; i < after.Lines.Count; i++)
+        // Deleted on another PC since it was opened: its carats are back in stock and must stay there.
+        try
         {
-            var l = after.Lines[i];
-            if (await Repo.ReserveLineAsync(after.ClientRef, l.LineKey, l.GradeId, l.SizeId, l.WeightCt) is { } refused)
-            {
-                await Undo();
-                return $"Line {i + 1} ({GradeNames.Short(l.GradeCode)} × {SizeNames.Short(l.SizeCode)}): {refused} Nothing was changed.";
-            }
-            done.Add(l.LineKey);
+            if (await MemoStore.FindAsync(before.ClientRef) is not { IsDeleted: false })
+                return "This memo has been deleted since it was opened, so it was not changed. Close this window and press Refresh.";
         }
+        catch (Exception ex) { return $"The memo could not be read — {ex.Message}. Nothing was changed."; }
+
+        // Removed lines first, then the rest in HoldOrder: carats given back are free to be taken.
         foreach (var gone in before.Lines.Where(o => after.Lines.All(n => n.LineKey != o.LineKey)))
         {
             if (await Repo.ReleaseLineAsync(before.ClientRef, gone.LineKey) is { } refused)
@@ -692,6 +692,16 @@ public partial class MemoDialog : Window
                 await Undo();
                 return $"{GradeNames.Short(gone.GradeCode)} × {SizeNames.Short(gone.SizeCode)} could not go back to stock: {refused} Nothing was changed.";
             }
+            done.Add(gone.LineKey);
+        }
+        foreach (var l in MemoStore.HoldOrder(before.Lines, after.Lines))
+        {
+            if (await Repo.ReserveLineAsync(after.ClientRef, l.LineKey, l.GradeId, l.SizeId, l.WeightCt) is { } refused)
+            {
+                await Undo();
+                return $"Line {after.Lines.IndexOf(l) + 1} ({GradeNames.Short(l.GradeCode)} × {SizeNames.Short(l.SizeCode)}): {refused} Nothing was changed.";
+            }
+            done.Add(l.LineKey);
         }
         try { await MemoStore.SaveAsync(toSave); }
         catch (Exception ex)

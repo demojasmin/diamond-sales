@@ -599,6 +599,17 @@ public class VStockMovement : BaseModel
     [Column("updated_at")] public DateTime UpdatedAt { get; set; }
 }
 
+/// One line's held carats (0043). A memo's holds carry the memo's own client_ref.
+[Table("stock_reservation")]
+public class StockReservation : BaseModel
+{
+    [PrimaryKey("reservation_id", false)] public long ReservationId { get; set; }
+    [Column("client_ref")] public Guid ClientRef { get; set; }
+    [Column("grade_id")] public long GradeId { get; set; }
+    [Column("size_id")] public long SizeId { get; set; }
+    [Column("weight_ct")] public decimal WeightCt { get; set; }
+}
+
 [Table("v_receivables_ageing")]
 public class VReceivablesAgeing : BaseModel
 {

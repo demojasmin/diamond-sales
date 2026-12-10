@@ -320,7 +320,7 @@
   <Grid>
     <DockPanel>
     <!-- top bar -->
-    <Border DockPanel.Dock="Top" Height="56" Background="{DynamicResource SurfaceBrush}"
+    <Border x:Name="TopBar" DockPanel.Dock="Top" Height="56" Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
       <Grid Margin="18,0">
         <Grid.ColumnDefinitions>
@@ -336,8 +336,8 @@
                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Button>
         <StackPanel VerticalAlignment="Center">
-          <TextBlock x:Name="ScreenTitle" Text="Sales entry" FontSize="15" FontWeight="SemiBold"/>
-          <TextBlock x:Name="ScreenSub" Text="Keyboard-first invoice entry" FontSize="11"
+          <TextBlock x:Name="ScreenTitle" Text="Dashboard" FontSize="15" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ScreenSub" Text="Trading position at a glance" FontSize="11"
                      Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0"/>
         </StackPanel>
         </DockPanel>
@@ -433,8 +433,655 @@
       <TabControl x:Name="Tabs" Style="{StaticResource NavTabs}" ItemContainerStyle="{StaticResource NavTab}"
                   SelectionChanged="Tabs_Changed">
 
+      <!-- ══ PHASE 4 · owner dashboard · W1…W15 ══════════════════════════ -->
+      <!-- IsSelected is required: the nav rail starts collapsed, so the TabControl never generates
+           its tab buttons and never picks a first tab on its own; the window opened empty. -->
+      <TabItem Header="Dashboard" IsSelected="True">
+      <TabItem.Resources>
+        <!-- Same scrollbars as Master Data, from the same keyed style. -->
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}"/>
+      </TabItem.Resources>
+      <!-- The page scrolls. Every section above docks to the top and the breakdown is the last
+           child, so it was handed whatever height was left over — which on a laptop screen is
+           nothing. It was not hidden by a rule or a filter, it was squeezed to zero with no way
+           to reach it. -->
+      <ScrollViewer x:Name="DashScroll" VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,4,0">
+        <DockPanel Margin="16,14,16,14">
+
+          <!-- ── Header ─────────────────────────────────────────────────────
+               Branding, who is signed in, what the connection is doing, and
+               the three screens someone leaves the Dashboard for. The quick
+               actions select tabs that already exist — none of them is a new
+               command. -->
+          <Border DockPanel.Dock="Top" Style="{StaticResource PageHeaderCard}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+
+              <ContentControl Grid.Column="0" Style="{StaticResource BrandMark}"/>
+
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Solitaire Desk" Style="{StaticResource PageHeaderTitle}"/>
+                  <Border Style="{StaticResource DashChip}" Margin="10,0,0,0">
+                    <TextBlock x:Name="DashSyncChip" Style="{StaticResource DashChipText}"
+                               Text="Not loaded yet"/>
+                  </Border>
+                </StackPanel>
+                <TextBlock x:Name="DashGreeting" Style="{StaticResource DashSubheading}"
+                           Text="Trading position at a glance"/>
+              </StackPanel>
+
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="DashCatalogue" Style="{StaticResource KpiCaption}"
+                           Margin="0,0,16,0" VerticalAlignment="Center"/>
+                <Button Content="New sale" Tag="Sales entry" Click="DashGo_Click"
+                        Style="{StaticResource DashGoldButton}" Margin="0,0,8,0"/>
+                <Button Content="Invoices" Tag="Invoices" Click="DashGo_Click"
+                        Style="{StaticResource DashButton}" Margin="0,0,8,0"/>
+                <Button Content="Add stock" Tag="Intake &amp; movements" Click="DashGo_Click"
+                        Style="{StaticResource DashButton}" Margin="0,0,8,0"/>
+                <!-- Filters now re-scope the page from cached rows, so nothing on screen refetches
+                     by itself. This is the way to pull the position again after posting or an
+                     intake — every other page already had one. -->
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- ── Filters ────────────────────────────────────────────────────
+               Same four filters and the same two handlers as before; only the
+               arrangement and the labels changed. Search is client-side over
+               the drill-down already in memory, so it costs no query. -->
+          <Border DockPanel.Dock="Top" Style="{StaticResource DashToolbar}" Margin="0,0,0,12">
+            <!-- One row, seven columns. A WrapPanel put Apply and Clear on a line of their own as
+                 soon as the fixed widths outgrew the card. The three date controls keep a fixed
+                 width because a date needs a known amount of room; Buyer, Grade and Search take
+                 star widths so the row absorbs the window instead of wrapping. Search carries the
+                 largest star, so it gives up space first when the window narrows. -->
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <!-- The search column takes the larger share: its placeholder names four fields
+                     and the two dropdowns beside it only have to show a buyer or a grade. -->
+                <!-- AUTO, not a star share. Both of these hold a picker, and a picker now sizes
+                     itself to the longest value it can be asked to show (PickerSearch.FitToContent).
+                     A share of the bar cannot do that, and every hand picked number here was beaten
+                     by the next database's names: "ABC EXPORTS" cut to "C EXPORTS" at 104, then
+                     "RAJDEEP GEMS (RA" at 150. The search box takes what is left, which is what the
+                     old 3.2 star share was expressing anyway. -->
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MinWidth="150"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="RANGE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <!-- No fixed width: at 118 "Financial year" read "Financial yea", and a guessed
+                     number just moves the problem — 150 fitted the combo and starved the search box
+                     beside it. Auto sizes to the longest entry and takes nothing it does not need. -->
+                <ComboBox x:Name="RangePicker" Height="34" SelectedIndex="2"
+                          SelectionChanged="Range_Changed">
+                  <ComboBoxItem Tag="TODAY">Today</ComboBoxItem>
+                  <ComboBoxItem Tag="WEEK">This week</ComboBoxItem>
+                  <ComboBoxItem Tag="MONTH">This month</ComboBoxItem>
+                  <ComboBoxItem Tag="QUARTER">This quarter</ComboBoxItem>
+                  <ComboBoxItem Tag="FY">Financial year</ComboBoxItem>
+                  <ComboBoxItem Tag="ALL">All time</ComboBoxItem>
+                  <ComboBoxItem Tag="CUSTOM">Custom…</ComboBoxItem>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                <TextBlock Text="FROM" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <DatePicker x:Name="FromDate" Style="{StaticResource AppDatePicker}" Width="120"
+                            Height="34" SelectedDateChanged="CustomDate_Changed"
+                            CalendarClosed="DatePicker_CalendarClosed"
+                            AutomationProperties.Name="Range from"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                <TextBlock Text="TO" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <DatePicker x:Name="ToDate" Style="{StaticResource AppDatePicker}" Width="120"
+                            Height="34" SelectedDateChanged="CustomDate_Changed"
+                            CalendarClosed="DatePicker_CalendarClosed"
+                            AutomationProperties.Name="Range to"/>
+              </StackPanel>
+              <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                <TextBlock Text="BUYER" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <!-- No FieldHint: this one always has "All buyers" SELECTED, so there is never an empty
+                     box for a hint to fill. A placeholder as well would be a second way of saying
+                     the same thing, in grey, that could disagree with the first. -->
+                <ComboBox x:Name="FilterBuyer" MinWidth="150" MaxWidth="300" Height="34"
+                          ItemTemplate="{StaticResource NameTemplate}"
+                          ItemContainerStyle="{StaticResource PartyItemContainer}"
+                          SelectionChanged="DashFilter_Changed"
+                          ui:PickerSearch.On="True"
+                          AutomationProperties.Name="Filter by buyer"
+                          AutomationProperties.HelpText="Type to search"/>
+              </StackPanel>
+              <StackPanel Grid.Column="4" Margin="0,0,8,0">
+                <TextBlock Text="GRADE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <ComboBox x:Name="FilterGrade" Style="{StaticResource GradePicker}" ui:FieldHint.Text="All grades" MinWidth="122" MaxWidth="260" SelectionChanged="DashFilter_Changed"
+                          AutomationProperties.Name="Filter by grade"/>
+              </StackPanel>
+              <StackPanel Grid.Column="5" Margin="0,0,8,0">
+                <!-- "SEARCH", not "SEARCH DRILL-DOWN": the label was the widest thing in this
+                     column and would have held it open past what the row can spare. The box itself
+                     now says what it searches. -->
+                <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                <!-- Same construction as the Master Data search: the clear button is overlaid rather
+                     than templated, because a Button inside the TextBox ControlTemplate cannot carry
+                     a Click handler. -->
+                <Grid>
+                  <!-- Three fields in the placeholder, not the four it matches: this row also
+                       carries a range, two dates, a buyer, a grade and two buttons, and the fourth
+                       would not fit without starving the dropdowns. The tooltip has the full list. -->
+                  <TextBox x:Name="DrillSearch" Style="{StaticResource SearchBar}"
+                           PreviewKeyDown="Search_KeyDown"
+                           Tag="Search by invoice no, buyer or status"
+                           ToolTip="Filters the invoices already listed below. Matches the invoice number, the buyer name and the status (paid, pending, overdue)."
+                           TextChanged="DrillSearch_Changed"
+                           AutomationProperties.Name="Search the drill-down list"/>
+                  <Button x:Name="DrillSearchClear" Click="ClearDrillSearch_Click"
+                          Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                          Focusable="False" Width="20" Height="20" Padding="0"
+                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                          HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                          Visibility="Collapsed" Cursor="Hand"
+                          ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                    <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                          Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Button>
+                </Grid>
+              </StackPanel>
+              <!-- Bottom-aligned rather than padded with a blank label: the buttons are 34 high,
+                   the same as the inputs, so their baselines line up on their own. -->
+              <!-- No Apply button. Every control in this row now applies itself the moment it
+                   changes, so the button offered a second way to do what had already happened.
+                   Worse, until it was pressed the range could read "Custom..." while the figures
+                   below still described the previous period. Clear stays: resetting six controls
+                   at once is worth one press. -->
+              <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button Content="Clear" Click="ClearFilters_Click"
+                        Style="{StaticResource DashButton}"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- W15 · alerts strip -->
+          <Border DockPanel.Dock="Top" x:Name="AlertStrip" Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}"
+                  BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
+            <TextBlock x:Name="AlertText" Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"/>
+          </Border>
+
+          <!-- W1,W2,W3,W7,W9,W11,W14 · KPI tiles, grouped
+               Same eleven elements and bindings as before; only the grouping and the
+               chrome changed. No tile was added for a figure the RPC does not return. -->
+          <StackPanel DockPanel.Dock="Top" Margin="2,0,0,8">
+            <TextBlock Text="Sales" Style="{StaticResource DashHeading}"/>
+            <!-- Date range only. These four read dashboard_summary(p_from, p_to), an RPC that takes no
+                 buyer or grade, so claiming they follow those filters was simply untrue — it is why
+                 the tiles can say 13 invoices while the table below shows 1. -->
+            <TextBlock Text="For the selected date range" Style="{StaticResource DashSubheading}"/>
+            <!-- Shown only while a buyer or grade is set — see LoadDashboard_Click. -->
+            <TextBlock x:Name="SalesScopeNote" Visibility="Collapsed" Margin="0,3,0,0"
+                       FontSize="11.5" TextWrapping="Wrap"
+                       Foreground="{DynamicResource WarningBrush}"
+                       Text="Grade is applied to sales through the invoice lines: every sales figure here is that grade's share of the invoices it appears on, not the whole of those invoices."/>
+          </StackPanel>
+          <!-- Columns follow the width (see KpiRow_SizeChanged): a fixed count clips when narrow,
+               and a fixed tile width leaves the row short of the card edge when wide. -->
+          <UniformGrid x:Name="KpiSalesRow" DockPanel.Dock="Top" Columns="4" Margin="0,0,-10,4"
+                       SizeChanged="KpiRow_SizeChanged">
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="sales"
+                              ui:Drill.Hint="Lists every invoice behind this figure, largest first"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W1 · Total sales">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE9D2;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W1 · Total sales" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiSales" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                    <TextBlock x:Name="KpiSalesDelta" Style="{StaticResource KpiCaption}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="carats"
+                              ui:Drill.Hint="Lists every invoice behind this figure, heaviest first"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W2 · Carats sold">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xF158;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W2 · Carats sold" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiCarats" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="rate"
+                              ui:Drill.Hint="Shows the amount and the weight it is blended from"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W3 · Blended rate / ct">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W3 · Blended rate / ct" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiRate" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="broker"
+                              ui:Drill.Hint="Lists which invoices carry brokerage, and at what rate"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W14 · Broker cost">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE8C7;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W14 · Broker cost" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiBroker" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                  </StackPanel>
+                </Grid>
+              </Border>
+          </UniformGrid>
+          <StackPanel DockPanel.Dock="Top" Margin="2,0,0,8">
+            <TextBlock Text="Inventory" Style="{StaticResource DashHeading}"/>
+            <TextBlock Text="Position as it stands now, not for the range above" Style="{StaticResource DashSubheading}"/>
+          </StackPanel>
+          <UniformGrid x:Name="KpiStockRow" DockPanel.Dock="Top" Columns="4" Margin="0,0,-10,4"
+                       SizeChanged="KpiRow_SizeChanged">
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="inventory"
+                              ui:Drill.Hint="Says what this figure is made of and where it is listed"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W11 · Inventory value">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE7B8;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W11 · Inventory value" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiInventory" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                    <TextBlock x:Name="KpiInventoryCt" Style="{StaticResource KpiCaption}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="margin"
+                              ui:Drill.Hint="Lists the invoices that could not be costed"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W7 · Margin">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE1D3;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W7 · Margin" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiMargin" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                    <TextBlock x:Name="KpiMarginBasis" Style="{StaticResource KpiCaption}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="outstanding"
+                              ui:Drill.Hint="Lists who owes it, most first"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="W9 · Outstanding">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE825;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="W9 · Outstanding" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiOutstanding" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                    <TextBlock Text="Receivable across all posted invoices" Style="{StaticResource KpiCaption}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
+                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
+                              ui:Drill.On="True" Tag="confirmed"
+                              ui:Drill.Hint="Lists every invoice counted here"
+                              MouseLeftButtonUp="DashFigure_Click"
+                              AutomationProperties.Name="Confirmed sales">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="Confirmed sales" Style="{StaticResource KpiLabel}"/>
+                    </StackPanel>
+                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
+                             MaxHeight="27" Margin="0,6,0,0">
+                      <TextBlock x:Name="KpiCount" Style="{StaticResource KpiValue}" Margin="0"/>
+                    </Viewbox>
+                    <TextBlock Text="In the selected range" Style="{StaticResource KpiCaption}"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+          </UniformGrid>
+          <!-- Sales trend · drawn from the invoices already fetched for the drill-down.
+               A fixed 100x40 canvas inside a Viewbox, so the points are computed once in chart
+               space and the Viewbox does the scaling — no dependency on ActualWidth being
+               settled, which is where hand-laid charts usually go wrong. -->
+          <Border DockPanel.Dock="Top" Style="{StaticResource DashCard}" Margin="0,0,0,12">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                <StackPanel>
+                  <TextBlock Text="Sales trend" Style="{StaticResource DashHeading}"/>
+                  <TextBlock x:Name="TrendCaption" Style="{StaticResource DashSubheading}"/>
+                </StackPanel>
+                <TextBlock x:Name="TrendPeak" Style="{StaticResource ChartRowMeta}"
+                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </Grid>
+              <Border Style="{StaticResource TrendSurface}" Height="180">
+                <Grid>
+                  <!-- No Viewbox. It scaled the stroke along with the geometry, and because the two
+                       axes scale by very different factors the line rendered as a wedge. The canvas
+                       fills the surface and RenderTrend plots into its real size. -->
+                  <!-- Background="Transparent" is load-bearing: a Canvas with no brush is not
+                       hit-testable in its empty areas, so only the 9px markers answered the mouse
+                       and hovering anywhere between them did nothing at all. -->
+                  <Canvas x:Name="TrendCanvas" ClipToBounds="True" Background="Transparent"
+                          SizeChanged="TrendCanvas_SizeChanged"
+                          MouseMove="TrendCanvas_MouseMove"
+                          MouseLeave="TrendCanvas_MouseLeave">
+                    <Polyline x:Name="TrendFill" Fill="{DynamicResource AccentSoftBrush}"
+                              Stroke="{x:Null}"/>
+                    <Polyline x:Name="TrendPath" Style="{StaticResource TrendLine}"/>
+
+                    <!-- Drawn above every plotted point, so the nearest one reads as picked out
+                         rather than merely pointed at. -->
+                    <Line x:Name="TrendRule" Visibility="Collapsed" StrokeThickness="1"
+                          Stroke="{DynamicResource BorderBrush}" StrokeDashArray="3 3"
+                          Panel.ZIndex="90"/>
+                    <Ellipse x:Name="TrendHighlight" Width="13" Height="13" Visibility="Collapsed"
+                             Panel.ZIndex="91" IsHitTestVisible="False"
+                             Fill="{DynamicResource AccentBrush}"
+                             Stroke="{DynamicResource SurfaceBrush}" StrokeThickness="2.5"/>
+                    <!-- The card lives inside the Canvas, not in a Popup. A Popup is a separate
+                         window: it needs a live PresentationSource to open, which makes it both
+                         untestable offscreen and prone to z-order and clipping surprises. A Border
+                         positioned on the canvas always renders and always clips with the chart. -->
+                    <Border x:Name="TrendTip" Visibility="Collapsed" Panel.ZIndex="99"
+                            IsHitTestVisible="False" CornerRadius="7" Padding="10,7"
+                            Background="{DynamicResource TextBrush}">
+                      <Border.Effect>
+                        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.28" Color="#000000"/>
+                      </Border.Effect>
+                      <StackPanel>
+                        <TextBlock x:Name="TipWhen" FontSize="11"
+                                   Foreground="{DynamicResource SurfaceBrush}" Opacity="0.75"/>
+                        <TextBlock x:Name="TipValue" FontSize="14" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SurfaceBrush}" Margin="0,2,0,0"/>
+                        <TextBlock x:Name="TipShare" FontSize="11"
+                                   Foreground="{DynamicResource SurfaceBrush}" Opacity="0.75"/>
+                      </StackPanel>
+                    </Border>
+                  </Canvas>
+
+                  <TextBlock x:Name="TrendEmpty" Style="{StaticResource DashSubheading}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Visibility="Collapsed"
+                             Text="No invoices in this range to plot."/>
+                </Grid>
+              </Border>
+            </DockPanel>
+          </Border>
+
+          <!-- W4,W5,W6,W8,W10,W12,W13 · one bar list, seven breakdowns -->
+          <!-- MinHeight because this is now the last child of a DockPanel inside a ScrollViewer:
+               it is measured against infinite height, and the bar list's own ScrollViewer has no
+               natural height of its own, so without a floor the whole section measures to zero. -->
+          <Grid x:Name="DashSplit" Height="460" SizeChanged="DashSplit_SizeChanged">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition x:Name="DashChartCol" Width="*"/>
+              <ColumnDefinition x:Name="DashGapCol" Width="18"/>
+              <ColumnDefinition x:Name="DashDrillCol" Width="470"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*"/>
+              <RowDefinition x:Name="DashStackGap" Height="0"/>
+              <RowDefinition x:Name="DashStackRow" Height="0"/>
+            </Grid.RowDefinitions>
+
+            <DockPanel x:Name="DashChartPanel" Grid.Column="0" Margin="0,8,8,0">
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                <TextBlock Text="Revenue contribution" Style="{StaticResource DashHeading}"
+                           Margin="0,0,12,0"/>
+                <ComboBox x:Name="BreakdownPicker" Width="260" SelectedIndex="0" SelectionChanged="Breakdown_Changed">
+                  <ComboBoxItem Tag="period">W4 · Sales by period</ComboBoxItem>
+                  <ComboBoxItem Tag="salesperson">W5 · Sales by salesperson</ComboBoxItem>
+                  <ComboBoxItem Tag="buyer">W6 · Sales by buyer</ComboBoxItem>
+                  <ComboBoxItem Tag="ageing">W10 · Receivables ageing</ComboBoxItem>
+                  <ComboBoxItem Tag="inventory">W11 · Inventory value by grade</ComboBoxItem>
+                  <ComboBoxItem Tag="inventory-aging">W12 · Inventory aging</ComboBoxItem>
+                  <ComboBoxItem Tag="broker-cost">W14 · Broker cost</ComboBoxItem>
+                </ComboBox>
+                <!-- Only "Sales by period" has a time axis to bucket, so this group collapses for
+                     every other breakdown rather than leaving a hole in the header. The caption
+                     goes with it: an unlabelled "day" beside a widget picker reads as a second
+                     widget, which is what made it look like it came and went at random. -->
+                <StackPanel x:Name="PeriodBucketGroup" Orientation="Horizontal"
+                            VerticalAlignment="Center" Margin="12,0,0,0">
+                  <TextBlock Text="grouped by" Style="{StaticResource DashSubheading}"
+                             VerticalAlignment="Center" Margin="0,0,8,0"/>
+                  <ComboBox x:Name="PeriodBucket" Width="90" SelectedIndex="0"
+                            SelectionChanged="Breakdown_Changed"
+                            AutomationProperties.Name="Group sales by day, week or month">
+                    <ComboBoxItem>day</ComboBoxItem><ComboBoxItem>week</ComboBoxItem><ComboBoxItem>month</ComboBoxItem>
+                  </ComboBox>
+                </StackPanel>
+              </StackPanel>
+
+              <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="InnerWheel">
+                <ItemsControl x:Name="BarList">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <!-- Same four bindings as before. The track behind the bar is what turns
+                           a ragged row of blocks into a chart: a short bar now reads against the
+                           full scale instead of floating on its own. -->
+                      <Grid Margin="0,3" Height="30">
+                        <!-- The row's own figures, not a restatement of the label. -->
+                        <Grid.ToolTip>
+                          <!-- ContentTemplate cleared: this is the one tooltip in the app whose
+                               content is a composed panel rather than a string, and the implicit
+                               ToolTip style in AppOverrides renders its content as wrapped TEXT.
+                               Left alone it would print the StackPanel's type name. Opting out
+                               here keeps that fix global without a template selector. -->
+                          <ToolTip ContentTemplate="{x:Null}">
+                            <StackPanel>
+                              <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                              <TextBlock Text="{Binding ValueText}" Margin="0,3,0,0"/>
+                              <TextBlock Text="{Binding Secondary}"
+                                         Foreground="{DynamicResource TextMutedBrush}"/>
+                            </StackPanel>
+                          </ToolTip>
+                        </Grid.ToolTip>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="170"/><ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="210"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding Label}"
+                                   Style="{StaticResource ChartRowLabel}" Margin="0,0,12,0"/>
+                        <!-- Star widths, not a pixel width. The bar used to be scaled to a fixed
+                             420px inside a track that takes whatever width is going, so the
+                             largest value filled about two thirds of its track and read as a
+                             fraction of itself. Two star columns make the bar an exact share of
+                             the track at any window size. -->
+                        <Grid Grid.Column="1" Margin="0,0,12,0">
+                          <Border Style="{StaticResource ChartTrack}"/>
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="{Binding BarStar}"/>
+                              <ColumnDefinition Width="{Binding RestStar}"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource ChartBar}"
+                                    HorizontalAlignment="Stretch"/>
+                          </Grid>
+                        </Grid>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding DeltaText}" FontSize="11" Margin="0,0,10,0"
+                                     Foreground="{DynamicResource SuccessBrush}"
+                                     VerticalAlignment="Center"/>
+                          <TextBlock Text="{Binding Secondary}" Style="{StaticResource ChartRowMeta}"
+                                     Margin="0,0,10,0"/>
+                          <TextBlock Text="{Binding ValueText}" Style="{StaticResource ChartRowValue}"/>
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+
+            <!-- drill-down: the invoices behind whatever is filtered -->
+            <Border x:Name="DashDrillCard" Grid.Column="2" Style="{StaticResource DashCard}" Margin="0,12,0,0">
+              <DockPanel>
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <StackPanel>
+                    <TextBlock Text="Invoices in this view" Style="{StaticResource DashHeading}"/>
+                    <TextBlock x:Name="DrillCount" Style="{StaticResource DashSubheading}"/>
+                  </StackPanel>
+                </Grid>
+                <!-- Sorting is the DataGrid's own: every column below binds a real property, and
+                     the status column declares SortMemberPath so a template column sorts too. -->
+                <DataGrid x:Name="DrillGrid" BorderThickness="0" CanUserSortColumns="True"
+                          PreviewMouseWheel="InnerWheel">
+                  <DataGrid.Columns>
+                    <!-- Auto, not 118. "INV-2026-00004" is fourteen characters, which at this
+                         font comes to about 101px, and the cell charges 10px of padding on each
+                         side: 121. At 118 the last digit was cut off, so every invoice on the
+                         card read as INV-2026-0000 and two of them looked like the same invoice.
+                         Auto measures the real values, so it stays right when the year rolls over
+                         or the numbering passes five digits. MinWidth keeps the header from
+                         setting the floor on an empty card. -->
+                    <DataGridTextColumn Header="INVOICE NO" Binding="{Binding InvoiceNo}"
+                                        Width="Auto" MinWidth="132">
+                      <DataGridTextColumn.ElementStyle>
+                        <!-- Only for a value genuinely longer than Auto can place: it ellipsises
+                             rather than cutting mid-character, and the whole number is on hover.
+                             With Auto this should never fire; it is here so that if it ever does,
+                             it reads as truncated rather than as a different invoice. -->
+                        <Style TargetType="TextBlock">
+                          <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                          <Setter Property="VerticalAlignment" Value="Center"/>
+                          <Setter Property="ToolTip" Value="{Binding InvoiceNo}"/>
+                        </Style>
+                      </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="BUYER" Binding="{Binding BuyerName}" Width="*"/>
+                    <!-- ScopedAmount, not AmountTotal: with a grade filter set this is that
+                         grade's share of the invoice, so the column adds up to the tile above it.
+                         Without one it is the invoice total, unchanged. -->
+                    <DataGridTextColumn Header="AMOUNT" Width="140" MinWidth="140"
+                                        Binding="{Binding ScopedAmount, Converter={StaticResource Money}}"
+                                        ElementStyle="{StaticResource Num}"
+                                        HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <!-- MinWidth, or the card squeezes it and "03-09-2026" reads "03-09-20",
+                         which is a date in the year 20. The floor is the measured width of a full
+                         dd-MM-yyyy plus the cell padding and the sort mark this column carries. -->
+                    <DataGridTextColumn Header="DATE" Width="96" MinWidth="96"
+                                        Binding="{Binding InvoiceDate, StringFormat=dd-MM-yyyy}"/>
+                    <DataGridTemplateColumn Header="STATUS" Width="104"
+                                            SortMemberPath="Outstanding"
+                                            CellTemplate="{StaticResource DrillStatusTemplate}"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+              </DockPanel>
+            </Border>
+          </Grid>
+        </DockPanel>
+      </ScrollViewer>
+    </TabItem>
+
       <!-- ══ SALES-001/003 · sales entry ══════════════════════════════════ -->
-      <TabItem Header="Sales entry" x:Name="SalesEntryTab" IsSelected="True">
+      <TabItem Header="Sales entry" x:Name="SalesEntryTab">
         <TabItem.Resources>
           <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}"/>
           <!-- Status tabs (Nov 2026): a pill per status, filled when chosen. -->
@@ -1384,7 +2031,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Buyer" Width="220*" MinWidth="220" CanUserResize="True">
+              <DataGridTemplateColumn x:Name="SalesColBuyer" Header="Buyer" Width="110" MinWidth="110" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealBuyerName}" FontSize="12" VerticalAlignment="Center"
@@ -1406,7 +2053,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Broker" Width="180*" MinWidth="180" CanUserResize="True">
+              <DataGridTemplateColumn x:Name="SalesColBroker" Header="Broker" Width="90" MinWidth="90" CanUserResize="True">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding DealBrokerName}" FontSize="12" VerticalAlignment="Center"
@@ -2230,6 +2877,9 @@
                 <TextBlock Style="{StaticResource DashSubheading}" TextWrapping="Wrap" Margin="0,4,0,0" Opacity="0.85"
                            Text="Each memo is one row with its totals; the arrow shows its lines. Edit and Delete act on the whole memo. Carats are held out of Available until deleted."/>
               </StackPanel>
+              <!-- Two tabs (Dec 2026): the memos out now, and the ones deleted (read only). -->
+              <TabControl Style="{StaticResource SectionTabs}" Padding="0,4,0,0">
+              <TabItem Style="{StaticResource SectionTabItem}" Header="Memo lines">
               <Grid>
                 <DataGrid x:Name="MemoGrid" IsReadOnly="True" CanUserSortColumns="False"
                           ColumnHeaderHeight="40" HeadersVisibility="Column" GridLinesVisibility="None"
@@ -2313,19 +2963,6 @@
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
                     <DataGridTextColumn Header="Date" Binding="{Binding Date, StringFormat=dd-MM-yyyy}" Width="100" MinWidth="100" ElementStyle="{StaticResource MemoText}"/>
-                    <DataGridTextColumn Header="Buyer" Binding="{Binding BuyerName}" Width="220*" MinWidth="200" FontWeight="SemiBold" ElementStyle="{StaticResource MemoText}"/>
-                    <DataGridTextColumn Header="Broker" Binding="{Binding BrokerName}" Width="180*" MinWidth="160" ElementStyle="{StaticResource MemoText}"/>
-                    <DataGridTextColumn Header="Size" Binding="{Binding SizeShort}" Width="110*" MinWidth="96" ElementStyle="{StaticResource MemoLineText}"/>
-                    <DataGridTextColumn Header="Grade" Binding="{Binding GradeShort}" Width="124*" MinWidth="110" ElementStyle="{StaticResource MemoLineText}"/>
-                    <DataGridTextColumn Header="Wt ct" Binding="{Binding MemoCt, StringFormat=N4}" Width="90*" MinWidth="96"
-                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                    <DataGridTextColumn Header="Price/ct" Binding="{Binding PricePerCt, StringFormat=N2}" Width="128*" MinWidth="120"
-                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=N2}" Width="150*" MinWidth="150"
-                                        FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
-                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                    <DataGridTextColumn Header="Remark" Binding="{Binding Remark}" Width="200*" MinWidth="150" ElementStyle="{StaticResource MemoLineText}"/>
-                    <DataGridTextColumn Header="Memo No" Binding="{Binding MemoNo}" Width="110" MinWidth="110" ElementStyle="{StaticResource MemoHeadText}"/>
                     <!-- Edit and Delete on every row: a group's row acts on all its lines. -->
                     <DataGridTemplateColumn Header="Action" Width="76" MinWidth="76" CanUserResize="False">
                       <DataGridTemplateColumn.CellTemplate>
@@ -2380,12 +3017,80 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Buyer" Binding="{Binding BuyerName}" Width="220*" MinWidth="200" FontWeight="SemiBold" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Broker" Binding="{Binding BrokerName}" Width="180*" MinWidth="160" ElementStyle="{StaticResource MemoText}"/>
+                    <DataGridTextColumn Header="Size" Binding="{Binding SizeShort}" Width="110*" MinWidth="96" ElementStyle="{StaticResource MemoLineText}"/>
+                    <DataGridTextColumn Header="Grade" Binding="{Binding GradeShort}" Width="124*" MinWidth="110" ElementStyle="{StaticResource MemoLineText}"/>
+                    <DataGridTextColumn Header="Wt ct" Binding="{Binding MemoCt, StringFormat=N4}" Width="90*" MinWidth="96"
+                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Price/ct" Binding="{Binding PricePerCt, StringFormat=N2}" Width="128*" MinWidth="120"
+                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=N2}" Width="150*" MinWidth="150"
+                                        FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                        ElementStyle="{StaticResource MemoLineNum}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                    <DataGridTextColumn Header="Remark" Binding="{Binding Remark}" Width="200*" MinWidth="150" ElementStyle="{StaticResource MemoLineText}"/>
+                    <DataGridTextColumn Header="Memo No" Binding="{Binding MemoNo}" Width="110" MinWidth="110" ElementStyle="{StaticResource MemoHeadText}"/>
                   </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock x:Name="MemoHint" Style="{StaticResource EmptyHint}"
                            Visibility="{Binding ItemsSource, ElementName=MemoGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}"
                            Text="No memos yet.&#10;Press Add memo to send goods out on memo."/>
               </Grid>
+              </TabItem>
+              <TabItem x:Name="DeletedMemosTab" Style="{StaticResource SectionTabItem}">
+                <TabItem.Header>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Deleted memos" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource CountBadge}" Margin="8,0,0,0" Padding="7,1,7,2">
+                      <TextBlock x:Name="DeletedMemoCount" Text="0" Style="{StaticResource CountBadgeText}"/>
+                    </Border>
+                  </StackPanel>
+                </TabItem.Header>
+                <!-- Every memo deleted on this page, with the lines it had. A record only: no Edit or
+                     Delete, and its carats went back to stock when it was deleted. -->
+                <Grid>
+                  <DataGrid x:Name="DeletedMemoGrid" IsReadOnly="True" CanUserSortColumns="False"
+                            ColumnHeaderHeight="40" HeadersVisibility="Column" GridLinesVisibility="None"
+                            RowHeight="NaN" MinRowHeight="42" SelectionUnit="FullRow"
+                            ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                            BorderThickness="0" Background="Transparent"
+                            AutomationProperties.Name="Deleted memos">
+                    <DataGrid.Resources>
+                      <Style x:Key="DelText" TargetType="TextBlock">
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="VerticalAlignment" Value="Center"/>
+                        <Setter Property="TextWrapping" Value="NoWrap"/>
+                        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                        <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                      </Style>
+                    </DataGrid.Resources>
+                    <DataGrid.RowStyle>
+                      <Style TargetType="DataGridRow" BasedOn="{StaticResource AppRow}"/>
+                    </DataGrid.RowStyle>
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Date" Binding="{Binding Date, StringFormat=dd-MM-yyyy}" Width="100" MinWidth="100" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Deleted on" Binding="{Binding DeletedAt, StringFormat=dd-MM-yyyy HH:mm}" Width="130" MinWidth="130" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Deleted by" Binding="{Binding DeletedBy}" Width="140*" MinWidth="120" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Buyer" Binding="{Binding BuyerName}" Width="200*" MinWidth="160" FontWeight="SemiBold" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Broker" Binding="{Binding BrokerName}" Width="160*" MinWidth="130" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Size" Binding="{Binding SizeShort}" Width="100*" MinWidth="90" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Grade" Binding="{Binding GradeShort}" Width="110*" MinWidth="100" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Wt ct" Binding="{Binding MemoCt, StringFormat=N4}" Width="90*" MinWidth="96"
+                                          ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                      <DataGridTextColumn Header="Price/ct" Binding="{Binding PricePerCt, StringFormat=N2}" Width="120*" MinWidth="110"
+                                          ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                      <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=N2}" Width="140*" MinWidth="130"
+                                          ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                      <DataGridTextColumn Header="Remark" Binding="{Binding Remark}" Width="180*" MinWidth="130" ElementStyle="{StaticResource DelText}"/>
+                      <DataGridTextColumn Header="Memo No" Binding="{Binding MemoNo}" Width="110" MinWidth="110" ElementStyle="{StaticResource DelText}"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                  <TextBlock Style="{StaticResource EmptyHint}"
+                             Visibility="{Binding ItemsSource, ElementName=DeletedMemoGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}"
+                             Text="No deleted memos."/>
+                </Grid>
+              </TabItem>
+              </TabControl>
             </DockPanel>
           </Border>
         </DockPanel>
@@ -3893,7 +4598,7 @@
         </TabItem.Resources>
         <DockPanel Margin="16,14,16,14">
 
-          <Border DockPanel.Dock="Top" Style="{StaticResource PageHeaderCard}">
+          <Border x:Name="ReportHeaderCard" DockPanel.Dock="Top" Style="{StaticResource PageHeaderCard}">
             <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
@@ -3920,7 +4625,7 @@
           </Border>
 
           <!-- ── Which sizes, which rows ──────────────────────────────────── -->
-          <Border DockPanel.Dock="Top" Style="{StaticResource DashToolbar}" Margin="0,0,0,12">
+          <Border x:Name="ReportToolbar" DockPanel.Dock="Top" Style="{StaticResource DashToolbar}" Margin="0,0,0,12">
             <!-- Two ROWS, not two columns.
 
                  The sieves sat beside the mode controls, which meant their line could only ever be
@@ -3998,6 +4703,14 @@
                           Style="{StaticResource FieldCheckBox}" Foreground="{DynamicResource TextBrush}"
                           Click="LoadStockReport_Click" Margin="0,0,12,4" VerticalAlignment="Center"
                           ToolTip="Print 0.00 in buckets holding nothing, the way the stock sheet does. Untick to leave an untraded bucket blank."/>
+                <!-- Full screen (Dec 2026): the sheet alone, nothing above it. Esc or Exit full screen returns. -->
+                <Button x:Name="ReportFullScreen" Click="ReportFullScreen_Click" Style="{StaticResource IconButton}"
+                        Margin="0,0,0,4" VerticalAlignment="Center"
+                        ToolTip="Full screen: show only the stock report (Esc to exit)"
+                        AutomationProperties.Name="Show the stock report full screen">
+                  <Path Data="M3,8 V3 H8 M16,3 H21 V8 M21,16 V21 H16 M8,21 H3 V16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform"/>
+                </Button>
               </WrapPanel>
 
               <!-- Row 1 · every sieve, across the FULL width of the toolbar -->
@@ -4014,123 +4727,161 @@
 
           <!-- ── The sheet ────────────────────────────────────────── -->
           <!-- Vertical only. The sheet does its own horizontal scrolling, one level in. -->
-          <!-- Total Stock . Sales . On Hand, above the sheet they describe.
-               The arithmetic holds by construction: Total is On hand plus Sales, so the row cannot
+          <!-- Total Stock = Sales + On Hand + Memo Stock, above the sheet they describe.
+               The arithmetic holds by construction: Total is the other three added up, so the row cannot
                disagree with itself whatever the sieve boxes and grade filters are set to.
 
                Rejections are deliberately NOT in this split. A rejection is carats that left as
                rejected rather than sold; folding them into Sales would say a parcel was sold when
                it was thrown back, and adding them to Total would break the identity. The Stock page
                carries the rejection figure. -->
-          <!-- Three equal tiles, Total - Sales = On hand (Dec 2026): each total large, its average
+          <!-- Four equal tiles, Total = Sales + On hand + Memo (Dec 2026): each total large, its average
                on its own labelled line, tinted as before (neutral, amber, green). -->
-          <Border DockPanel.Dock="Top" Style="{StaticResource DashCard}" Margin="0,0,0,12"
-                  Padding="18,14">
+          <Border x:Name="ReportKpis" DockPanel.Dock="Top" Style="{StaticResource DashCard}" Margin="0,0,0,12"
+                  Padding="18,10">
             <Grid>
               <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-              <Border Grid.Column="0" CornerRadius="10" Padding="18,14" BorderThickness="1"
+              <Border Grid.Column="0" CornerRadius="10" Padding="16,8" BorderThickness="1"
                       Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}"
-                      ToolTip="Everything these grades and sieves held before their sales came out of them: what is on hand now, plus every carat sold out of them to date.">
+                      ToolTip="Everything these grades and sieves held before their sales came out of them: what is on hand now, what is out on memo, and every carat sold out of them to date.">
                 <StackPanel>
-                  <TextBlock Text="TOTAL STOCK" Style="{StaticResource KpiLabel}"/>
-                  <TextBlock x:Name="ReportTotalStock" Style="{StaticResource KpiValue}" Margin="0,6,0,0" Text="—"/>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Margin="0,10,0,8"/>
+                  <DockPanel>
+                    <TextBlock Text="TOTAL STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                      <TextBlock x:Name="ReportTotalStock" Style="{StaticResource KpiValue}" Margin="0" Text="—"/>
+                    </Viewbox>
+                  </DockPanel>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Margin="0,5,0,4"/>
                   <DockPanel>
                     <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportTotalStockValue" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right"/>
                   </DockPanel>
-                  <DockPanel Margin="0,4,0,0">
+                  <DockPanel Margin="0,1,0,0">
                     <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportTotalStockAvg" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right"/>
                   </DockPanel>
-                  <TextBlock x:Name="ReportTotalStockNote" Style="{StaticResource KpiCaption}" Margin="0,6,0,0" Text="On hand plus everything sold"/>
+                  <DockPanel Margin="0,2,0,0">
+                    <TextBlock x:Name="ReportTotalStockNote" Style="{StaticResource KpiCaption}" Margin="0" Text="Sales + On hand + Memo"/>
+                    <TextBlock x:Name="ReportBandScope" Style="{StaticResource KpiCaption}" Margin="8,0,0,0"
+                               TextAlignment="Right" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                  </DockPanel>
                 </StackPanel>
               </Border>
               <Border Grid.Column="1" Width="30" Height="30" CornerRadius="15" Margin="12,0"
                       VerticalAlignment="Center" BorderThickness="1"
                       Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                <TextBlock Text="−" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock Text="=" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
               </Border>
-              <Border Grid.Column="2" CornerRadius="10" Padding="18,14" BorderThickness="1"
+              <Border Grid.Column="2" CornerRadius="10" Padding="16,8" BorderThickness="1"
                       Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBorderBrush}"
                       ToolTip="Every confirmed sale, as the Sales report shows it for All time: Selection carats, final Amount (after Less 1, Less 2 and broker) and Avg rate = Amount / Selection. Rejections are counted separately, on the Stock page.">
                 <StackPanel>
-                  <TextBlock Text="SALES" Style="{StaticResource KpiLabel}"/>
-                  <TextBlock x:Name="ReportSales" Style="{StaticResource KpiValue}" Margin="0,6,0,0" Text="—" Foreground="{DynamicResource WarningBrush}"/>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WarningBorderBrush}" Margin="0,10,0,8"/>
+                  <DockPanel>
+                    <TextBlock Text="SALES" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                      <TextBlock x:Name="ReportSales" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource WarningBrush}"/>
+                    </Viewbox>
+                  </DockPanel>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WarningBorderBrush}" Margin="0,5,0,4"/>
                   <DockPanel>
                     <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportSalesValue" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right" Foreground="{DynamicResource WarningBrush}"/>
                   </DockPanel>
-                  <DockPanel Margin="0,4,0,0">
+                  <DockPanel Margin="0,1,0,0">
                     <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportSalesAvg" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right" Foreground="{DynamicResource WarningBrush}"/>
                   </DockPanel>
-                  <TextBlock x:Name="ReportSalesNote" Style="{StaticResource KpiCaption}" Margin="0,6,0,0" Text="Carats sold to date"/>
+                  <TextBlock x:Name="ReportSalesNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats sold to date"/>
                 </StackPanel>
               </Border>
               <Border Grid.Column="3" Width="30" Height="30" CornerRadius="15" Margin="12,0"
                       VerticalAlignment="Center" BorderThickness="1"
                       Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                <TextBlock Text="=" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock Text="+" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
               </Border>
-              <Border Grid.Column="4" CornerRadius="10" Padding="18,14" BorderThickness="1"
+              <Border Grid.Column="4" CornerRadius="10" Padding="16,8" BorderThickness="1"
                       Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}"
-                      ToolTip="The position right now: the same figure the sheet below totals.">
+                      ToolTip="Free to sell right now: the same figure the sheet below totals.">
                 <StackPanel>
-                  <TextBlock Text="ON HAND STOCK" Style="{StaticResource KpiLabel}"/>
-                  <TextBlock x:Name="ReportOnHand" Style="{StaticResource KpiValue}" Margin="0,6,0,0" Text="—" Foreground="{DynamicResource SuccessBrush}"/>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SuccessBorderBrush}" Margin="0,10,0,8"/>
+                  <DockPanel>
+                    <TextBlock Text="ON HAND STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                      <TextBlock x:Name="ReportOnHand" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource SuccessBrush}"/>
+                    </Viewbox>
+                  </DockPanel>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SuccessBorderBrush}" Margin="0,5,0,4"/>
                   <DockPanel>
                     <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportOnHandValue" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right" Foreground="{DynamicResource SuccessBrush}"/>
                   </DockPanel>
-                  <DockPanel Margin="0,4,0,0">
+                  <DockPanel Margin="0,1,0,0">
                     <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                     <TextBlock x:Name="ReportOnHandAvg" Text="—" FontSize="15" FontWeight="SemiBold"
                                HorizontalAlignment="Right" Foreground="{DynamicResource SuccessBrush}"/>
                   </DockPanel>
-                  <TextBlock x:Name="ReportOnHandNote" Style="{StaticResource KpiCaption}" Margin="0,6,0,0" Text="Carats on hand"/>
+                  <TextBlock x:Name="ReportOnHandNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats on hand"/>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="5" Width="30" Height="30" CornerRadius="15" Margin="12,0"
+                      VerticalAlignment="Center" BorderThickness="1"
+                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                <TextBlock Text="+" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
+              </Border>
+              <Border Grid.Column="6" CornerRadius="10" Padding="16,8" BorderThickness="1"
+                      Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                      ToolTip="Carats out on memo, at cost. Making a memo moves its carats here from On hand; deleting the memo moves them back. Total stock does not change.">
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock Text="MEMO STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                      <TextBlock x:Name="ReportMemo" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource AccentBrush}"/>
+                    </Viewbox>
+                  </DockPanel>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AccentBrush}" Margin="0,5,0,4"/>
+                  <DockPanel>
+                    <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock x:Name="ReportMemoValue" Text="—" FontSize="15" FontWeight="SemiBold"
+                               HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}"/>
+                  </DockPanel>
+                  <DockPanel Margin="0,1,0,0">
+                    <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock x:Name="ReportMemoAvg" Text="—" FontSize="15" FontWeight="SemiBold"
+                               HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}"/>
+                  </DockPanel>
+                  <TextBlock x:Name="ReportMemoNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats out on memo"/>
                 </StackPanel>
               </Border>
 
-              <TextBlock Grid.Row="1" Grid.ColumnSpan="5" x:Name="ReportBandScope" Margin="0,10,0,0"
-                         Style="{StaticResource DashSubheading}"
-                         HorizontalAlignment="Right" TextAlignment="Right"/>
             </Grid>
           </Border>
 
+          <Grid>
           <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,4,0,24">
-
-              <!-- The boxed title the printed sheet carries at the top. -->
-              <Border x:Name="ReportTitleBox" BorderThickness="2" Padding="40,6"
-                      BorderBrush="{DynamicResource TextBrush}" HorizontalAlignment="Center"
-                      Margin="0,0,0,18">
-                <TextBlock x:Name="ReportTitle" Text="BKC" FontWeight="Bold" FontSize="15"
-                           HorizontalAlignment="Center"
-                           Foreground="{DynamicResource TextBrush}"/>
-              </Border>
 
               <!-- Rows and columns are built in code: the number of size pairs is not
                    known until the catalogue loads. -->
@@ -4155,7 +4906,8 @@
                             VerticalScrollBarVisibility="Disabled"
                             PreviewMouseWheel="ReportSheet_PreviewMouseWheel">
                 <Grid MinWidth="{Binding ViewportWidth, ElementName=ReportSheetScroll}">
-                  <Grid x:Name="ReportTable" HorizontalAlignment="Center"/>
+                  <Grid x:Name="ReportTable" HorizontalAlignment="Center" MouseMove="ReportTable_MouseMove"
+                        MouseLeave="ReportTable_MouseLeave" PreviewMouseLeftButtonUp="ReportTable_PreviewMouseLeftButtonUp"/>
 
                   <!-- Read-only history of one bucket, opened by clicking its weight in Read only
                        mode. StaysOpen=False closes it on any click outside. Filled in
@@ -4164,7 +4916,7 @@
                          AllowsTransparency="True" PopupAnimation="Fade">
                     <Border Background="{DynamicResource SurfaceBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                            CornerRadius="10" Padding="12,10" Width="760" Margin="0,4,0,0">
+                            CornerRadius="10" Padding="12,10" Width="980" Margin="0,4,0,0">
                       <DockPanel>
                         <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                           <TextBlock x:Name="HistoryTitle" FontSize="13" FontWeight="SemiBold"
@@ -4184,6 +4936,9 @@
                         </Grid>
                         <TextBlock x:Name="HistoryHint" DockPanel.Dock="Bottom"
                                    Style="{StaticResource TimelineMeta}" Margin="0,8,0,0"/>
+                        <!-- Grid: the divider is drawn over the table, after Date, Type and Qty
+                             (placed in code from the column widths), through header and rows. -->
+                        <Grid>
                         <DataGrid x:Name="HistoryGrid" Style="{StaticResource AppDataGrid}"
                                   AutomationProperties.Name="Stock history"
                                   IsReadOnly="True" AutoGenerateColumns="False" MaxHeight="360"
@@ -4270,6 +5025,18 @@
                             <DataGridTextColumn Header="QTY (CT)" Width="SizeToCells" MinWidth="110"
                                                 Binding="{Binding Qty}"
                                                 ElementStyle="{StaticResource Num}"/>
+                            <!-- A conversion's source grade (size); blank for other types. -->
+                            <DataGridTextColumn Header="FROM" Width="SizeToCells" MinWidth="110"
+                                                Binding="{Binding From}">
+                              <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                  <Setter Property="VerticalAlignment" Value="Center"/>
+                                </Style>
+                              </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="PRICE/CT" Width="SizeToCells" MinWidth="100"
+                                                Binding="{Binding Price}"
+                                                ElementStyle="{StaticResource Num}"/>
                             <DataGridTextColumn Header="REASON" Width="*" Binding="{Binding Reason}">
                               <DataGridTextColumn.ElementStyle>
                                 <Style TargetType="TextBlock">
@@ -4281,6 +5048,9 @@
                             </DataGridTextColumn>
                           </DataGrid.Columns>
                         </DataGrid>
+                        <Rectangle x:Name="HistoryDivider" Width="1" HorizontalAlignment="Left"
+                                   Fill="{DynamicResource BorderBrush}" IsHitTestVisible="False"/>
+                        </Grid>
                       </DockPanel>
                     </Border>
                   </Popup>
@@ -4292,6 +5062,12 @@
                          Text="No stock in the selected sizes.&#10;Tick more sizes, or import the stock workbook."/>
             </StackPanel>
           </ScrollViewer>
+          <!-- Shown only in full screen, over the sheet's top-right corner. -->
+          <Button x:Name="ReportExitFullScreen" Click="ReportFullScreen_Click" Visibility="Collapsed"
+                  Style="{StaticResource AppButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                  Margin="0,0,24,0" Padding="12,4" Content="Exit full screen (Esc)"
+                  AutomationProperties.Name="Exit full screen"/>
+          </Grid>
         </DockPanel>
       </TabItem>
 
@@ -4465,24 +5241,14 @@
                                Text="Re-grades a parcel: moves carats out of one grade × size bucket and into another. Nothing is bought or sold and the total carats held do not change · INV-004"/>
                     <WrapPanel>
                       <StackPanel Style="{StaticResource OpField}">
-                        <TextBlock Text="FROM GRADE" Style="{StaticResource OpLabel}"/>
-                        <ComboBox x:Name="ConvFromGrade" Style="{StaticResource GradePicker}" Width="150" SelectionChanged="ConvFromGrade_Changed"
-                                  AutomationProperties.Name="Convert from grade"/>
-                      </StackPanel>
-                      <StackPanel Style="{StaticResource OpField}">
                         <TextBlock Text="FROM SIZE" Style="{StaticResource OpLabel}"/>
                         <ComboBox x:Name="ConvFromSize" Style="{StaticResource SizePicker}" Width="110"
                                   AutomationProperties.Name="Convert from size"/>
                       </StackPanel>
                       <StackPanel Style="{StaticResource OpField}">
-                        <TextBlock Text="TO GRADE" Style="{StaticResource OpLabel}"/>
-                        <ComboBox x:Name="ConvToGrade" Style="{StaticResource GradePicker}" Width="150" SelectionChanged="ConvToGrade_Changed"
-                                  AutomationProperties.Name="Convert to grade"/>
-                      </StackPanel>
-                      <StackPanel Style="{StaticResource OpField}">
-                        <TextBlock Text="TO SIZE" Style="{StaticResource OpLabel}"/>
-                        <ComboBox x:Name="ConvToSize" Style="{StaticResource SizePicker}" Width="110"
-                                  AutomationProperties.Name="Convert to size"/>
+                        <TextBlock Text="FROM GRADE" Style="{StaticResource OpLabel}"/>
+                        <ComboBox x:Name="ConvFromGrade" Style="{StaticResource GradePicker}" Width="150" SelectionChanged="ConvFromGrade_Changed"
+                                  AutomationProperties.Name="Convert from grade"/>
                       </StackPanel>
                       <StackPanel Style="{StaticResource OpField}">
                         <TextBlock Text="WEIGHT CT" Style="{StaticResource OpLabel}"/>
@@ -4496,6 +5262,23 @@
                                  Style="{StaticResource AppNumericTextBox}"
                                  ToolTip="Optional. Leave blank to carry the bucket's own cost across."
                                  AutomationProperties.Name="Conversion price per carat"/>
+                      </StackPanel>
+                      <StackPanel Style="{StaticResource OpField}">
+                        <TextBlock Text="TO SIZE" Style="{StaticResource OpLabel}"/>
+                        <ComboBox x:Name="ConvToSize" Style="{StaticResource SizePicker}" Width="110"
+                                  AutomationProperties.Name="Convert to size"/>
+                      </StackPanel>
+                      <StackPanel Style="{StaticResource OpField}">
+                        <TextBlock Text="TO GRADE" Style="{StaticResource OpLabel}"/>
+                        <ComboBox x:Name="ConvToGrade" Style="{StaticResource GradePicker}" Width="150" SelectionChanged="ConvToGrade_Changed"
+                                  AutomationProperties.Name="Convert to grade"/>
+                      </StackPanel>
+                      <StackPanel Style="{StaticResource OpField}">
+                        <TextBlock Text="REMARK" Style="{StaticResource OpLabel}"/>
+                        <TextBox x:Name="ConvRemark" Width="180" Height="34" MaxLength="200"
+                                 Style="{StaticResource AppTextBox}"
+                                 ToolTip="Optional. Saved with the conversion and shown in Stock history."
+                                 AutomationProperties.Name="Conversion remark"/>
                       </StackPanel>
                       <StackPanel Style="{StaticResource OpField}">
                         <TextBlock Text=" " Style="{StaticResource OpLabel}"/>
@@ -5282,651 +6065,6 @@
           </Border>
         </Grid>
       </TabItem>
-
-      <!-- ══ PHASE 4 · owner dashboard · W1…W15 ══════════════════════════ -->
-      <TabItem Header="Dashboard">
-      <TabItem.Resources>
-        <!-- Same scrollbars as Master Data, from the same keyed style. -->
-        <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}"/>
-      </TabItem.Resources>
-      <!-- The page scrolls. Every section above docks to the top and the breakdown is the last
-           child, so it was handed whatever height was left over — which on a laptop screen is
-           nothing. It was not hidden by a rule or a filter, it was squeezed to zero with no way
-           to reach it. -->
-      <ScrollViewer x:Name="DashScroll" VerticalScrollBarVisibility="Auto"
-                    HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,4,0">
-        <DockPanel Margin="16,14,16,14">
-
-          <!-- ── Header ─────────────────────────────────────────────────────
-               Branding, who is signed in, what the connection is doing, and
-               the three screens someone leaves the Dashboard for. The quick
-               actions select tabs that already exist — none of them is a new
-               command. -->
-          <Border DockPanel.Dock="Top" Style="{StaticResource PageHeaderCard}">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-
-              <ContentControl Grid.Column="0" Style="{StaticResource BrandMark}"/>
-
-              <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="Solitaire Desk" Style="{StaticResource PageHeaderTitle}"/>
-                  <Border Style="{StaticResource DashChip}" Margin="10,0,0,0">
-                    <TextBlock x:Name="DashSyncChip" Style="{StaticResource DashChipText}"
-                               Text="Not loaded yet"/>
-                  </Border>
-                </StackPanel>
-                <TextBlock x:Name="DashGreeting" Style="{StaticResource DashSubheading}"
-                           Text="Trading position at a glance"/>
-              </StackPanel>
-
-              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="DashCatalogue" Style="{StaticResource KpiCaption}"
-                           Margin="0,0,16,0" VerticalAlignment="Center"/>
-                <Button Content="New sale" Tag="Sales entry" Click="DashGo_Click"
-                        Style="{StaticResource DashGoldButton}" Margin="0,0,8,0"/>
-                <Button Content="Invoices" Tag="Invoices" Click="DashGo_Click"
-                        Style="{StaticResource DashButton}" Margin="0,0,8,0"/>
-                <Button Content="Add stock" Tag="Intake &amp; movements" Click="DashGo_Click"
-                        Style="{StaticResource DashButton}" Margin="0,0,8,0"/>
-                <!-- Filters now re-scope the page from cached rows, so nothing on screen refetches
-                     by itself. This is the way to pull the position again after posting or an
-                     intake — every other page already had one. -->
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <!-- ── Filters ────────────────────────────────────────────────────
-               Same four filters and the same two handlers as before; only the
-               arrangement and the labels changed. Search is client-side over
-               the drill-down already in memory, so it costs no query. -->
-          <Border DockPanel.Dock="Top" Style="{StaticResource DashToolbar}" Margin="0,0,0,12">
-            <!-- One row, seven columns. A WrapPanel put Apply and Clear on a line of their own as
-                 soon as the fixed widths outgrew the card. The three date controls keep a fixed
-                 width because a date needs a known amount of room; Buyer, Grade and Search take
-                 star widths so the row absorbs the window instead of wrapping. Search carries the
-                 largest star, so it gives up space first when the window narrows. -->
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <!-- The search column takes the larger share: its placeholder names four fields
-                     and the two dropdowns beside it only have to show a buyer or a grade. -->
-                <!-- AUTO, not a star share. Both of these hold a picker, and a picker now sizes
-                     itself to the longest value it can be asked to show (PickerSearch.FitToContent).
-                     A share of the bar cannot do that, and every hand picked number here was beaten
-                     by the next database's names: "ABC EXPORTS" cut to "C EXPORTS" at 104, then
-                     "RAJDEEP GEMS (RA" at 150. The search box takes what is left, which is what the
-                     old 3.2 star share was expressing anyway. -->
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*" MinWidth="150"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-
-              <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                <TextBlock Text="RANGE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <!-- No fixed width: at 118 "Financial year" read "Financial yea", and a guessed
-                     number just moves the problem — 150 fitted the combo and starved the search box
-                     beside it. Auto sizes to the longest entry and takes nothing it does not need. -->
-                <ComboBox x:Name="RangePicker" Height="34" SelectedIndex="2"
-                          SelectionChanged="Range_Changed">
-                  <ComboBoxItem Tag="TODAY">Today</ComboBoxItem>
-                  <ComboBoxItem Tag="WEEK">This week</ComboBoxItem>
-                  <ComboBoxItem Tag="MONTH">This month</ComboBoxItem>
-                  <ComboBoxItem Tag="QUARTER">This quarter</ComboBoxItem>
-                  <ComboBoxItem Tag="FY">Financial year</ComboBoxItem>
-                  <ComboBoxItem Tag="ALL">All time</ComboBoxItem>
-                  <ComboBoxItem Tag="CUSTOM">Custom…</ComboBoxItem>
-                </ComboBox>
-              </StackPanel>
-              <StackPanel Grid.Column="1" Margin="0,0,6,0">
-                <TextBlock Text="FROM" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <DatePicker x:Name="FromDate" Style="{StaticResource AppDatePicker}" Width="120"
-                            Height="34" SelectedDateChanged="CustomDate_Changed"
-                            CalendarClosed="DatePicker_CalendarClosed"
-                            AutomationProperties.Name="Range from"/>
-              </StackPanel>
-              <StackPanel Grid.Column="2" Margin="0,0,8,0">
-                <TextBlock Text="TO" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <DatePicker x:Name="ToDate" Style="{StaticResource AppDatePicker}" Width="120"
-                            Height="34" SelectedDateChanged="CustomDate_Changed"
-                            CalendarClosed="DatePicker_CalendarClosed"
-                            AutomationProperties.Name="Range to"/>
-              </StackPanel>
-              <StackPanel Grid.Column="3" Margin="0,0,8,0">
-                <TextBlock Text="BUYER" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <!-- No FieldHint: this one always has "All buyers" SELECTED, so there is never an empty
-                     box for a hint to fill. A placeholder as well would be a second way of saying
-                     the same thing, in grey, that could disagree with the first. -->
-                <ComboBox x:Name="FilterBuyer" MinWidth="150" MaxWidth="300" Height="34"
-                          ItemTemplate="{StaticResource NameTemplate}"
-                          ItemContainerStyle="{StaticResource PartyItemContainer}"
-                          SelectionChanged="DashFilter_Changed"
-                          ui:PickerSearch.On="True"
-                          AutomationProperties.Name="Filter by buyer"
-                          AutomationProperties.HelpText="Type to search"/>
-              </StackPanel>
-              <StackPanel Grid.Column="4" Margin="0,0,8,0">
-                <TextBlock Text="GRADE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <ComboBox x:Name="FilterGrade" Style="{StaticResource GradePicker}" ui:FieldHint.Text="All grades" MinWidth="122" MaxWidth="260" SelectionChanged="DashFilter_Changed"
-                          AutomationProperties.Name="Filter by grade"/>
-              </StackPanel>
-              <StackPanel Grid.Column="5" Margin="0,0,8,0">
-                <!-- "SEARCH", not "SEARCH DRILL-DOWN": the label was the widest thing in this
-                     column and would have held it open past what the row can spare. The box itself
-                     now says what it searches. -->
-                <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                <!-- Same construction as the Master Data search: the clear button is overlaid rather
-                     than templated, because a Button inside the TextBox ControlTemplate cannot carry
-                     a Click handler. -->
-                <Grid>
-                  <!-- Three fields in the placeholder, not the four it matches: this row also
-                       carries a range, two dates, a buyer, a grade and two buttons, and the fourth
-                       would not fit without starving the dropdowns. The tooltip has the full list. -->
-                  <TextBox x:Name="DrillSearch" Style="{StaticResource SearchBar}"
-                           PreviewKeyDown="Search_KeyDown"
-                           Tag="Search by invoice no, buyer or status"
-                           ToolTip="Filters the invoices already listed below. Matches the invoice number, the buyer name and the status (paid, pending, overdue)."
-                           TextChanged="DrillSearch_Changed"
-                           AutomationProperties.Name="Search the drill-down list"/>
-                  <Button x:Name="DrillSearchClear" Click="ClearDrillSearch_Click"
-                          Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
-                          Focusable="False" Width="20" Height="20" Padding="0"
-                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                          HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
-                          Visibility="Collapsed" Cursor="Hand"
-                          ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
-                    <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
-                          Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                  </Button>
-                </Grid>
-              </StackPanel>
-              <!-- Bottom-aligned rather than padded with a blank label: the buttons are 34 high,
-                   the same as the inputs, so their baselines line up on their own. -->
-              <!-- No Apply button. Every control in this row now applies itself the moment it
-                   changes, so the button offered a second way to do what had already happened.
-                   Worse, until it was pressed the range could read "Custom..." while the figures
-                   below still described the previous period. Clear stays: resetting six controls
-                   at once is worth one press. -->
-              <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Bottom">
-                <Button Content="Clear" Click="ClearFilters_Click"
-                        Style="{StaticResource DashButton}"/>
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <!-- W15 · alerts strip -->
-          <Border DockPanel.Dock="Top" x:Name="AlertStrip" Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}"
-                  BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
-            <TextBlock x:Name="AlertText" Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"/>
-          </Border>
-
-          <!-- W1,W2,W3,W7,W9,W11,W14 · KPI tiles, grouped
-               Same eleven elements and bindings as before; only the grouping and the
-               chrome changed. No tile was added for a figure the RPC does not return. -->
-          <StackPanel DockPanel.Dock="Top" Margin="2,0,0,8">
-            <TextBlock Text="Sales" Style="{StaticResource DashHeading}"/>
-            <!-- Date range only. These four read dashboard_summary(p_from, p_to), an RPC that takes no
-                 buyer or grade, so claiming they follow those filters was simply untrue — it is why
-                 the tiles can say 13 invoices while the table below shows 1. -->
-            <TextBlock Text="For the selected date range" Style="{StaticResource DashSubheading}"/>
-            <!-- Shown only while a buyer or grade is set — see LoadDashboard_Click. -->
-            <TextBlock x:Name="SalesScopeNote" Visibility="Collapsed" Margin="0,3,0,0"
-                       FontSize="11.5" TextWrapping="Wrap"
-                       Foreground="{DynamicResource WarningBrush}"
-                       Text="Grade is applied to sales through the invoice lines: every sales figure here is that grade's share of the invoices it appears on, not the whole of those invoices."/>
-          </StackPanel>
-          <!-- Columns follow the width (see KpiRow_SizeChanged): a fixed count clips when narrow,
-               and a fixed tile width leaves the row short of the card edge when wide. -->
-          <UniformGrid x:Name="KpiSalesRow" DockPanel.Dock="Top" Columns="4" Margin="0,0,-10,4"
-                       SizeChanged="KpiRow_SizeChanged">
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="sales"
-                              ui:Drill.Hint="Lists every invoice behind this figure, largest first"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W1 · Total sales">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE9D2;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W1 · Total sales" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiSales" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                    <TextBlock x:Name="KpiSalesDelta" Style="{StaticResource KpiCaption}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="carats"
-                              ui:Drill.Hint="Lists every invoice behind this figure, heaviest first"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W2 · Carats sold">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xF158;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W2 · Carats sold" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiCarats" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="rate"
-                              ui:Drill.Hint="Shows the amount and the weight it is blended from"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W3 · Blended rate / ct">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W3 · Blended rate / ct" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiRate" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="broker"
-                              ui:Drill.Hint="Lists which invoices carry brokerage, and at what rate"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W14 · Broker cost">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE8C7;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W14 · Broker cost" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiBroker" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                  </StackPanel>
-                </Grid>
-              </Border>
-          </UniformGrid>
-          <StackPanel DockPanel.Dock="Top" Margin="2,0,0,8">
-            <TextBlock Text="Inventory" Style="{StaticResource DashHeading}"/>
-            <TextBlock Text="Position as it stands now, not for the range above" Style="{StaticResource DashSubheading}"/>
-          </StackPanel>
-          <UniformGrid x:Name="KpiStockRow" DockPanel.Dock="Top" Columns="4" Margin="0,0,-10,4"
-                       SizeChanged="KpiRow_SizeChanged">
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="inventory"
-                              ui:Drill.Hint="Says what this figure is made of and where it is listed"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W11 · Inventory value">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE7B8;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W11 · Inventory value" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiInventory" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                    <TextBlock x:Name="KpiInventoryCt" Style="{StaticResource KpiCaption}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="margin"
-                              ui:Drill.Hint="Lists the invoices that could not be costed"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W7 · Margin">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE1D3;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W7 · Margin" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiMargin" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                    <TextBlock x:Name="KpiMarginBasis" Style="{StaticResource KpiCaption}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="outstanding"
-                              ui:Drill.Hint="Lists who owes it, most first"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="W9 · Outstanding">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE825;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="W9 · Outstanding" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiOutstanding" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                    <TextBlock Text="Receivable across all posted invoices" Style="{StaticResource KpiCaption}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <Border Style="{StaticResource KpiTile}" Margin="0,0,10,10">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Grid.Column="0" Style="{StaticResource KpiAccentEdge}"/>
-                  <StackPanel Grid.Column="1" Style="{StaticResource KpiBody}"
-                              ui:Drill.On="True" Tag="confirmed"
-                              ui:Drill.Hint="Lists every invoice counted here"
-                              MouseLeftButtonUp="DashFigure_Click"
-                              AutomationProperties.Name="Confirmed sales">
-                    <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                 Foreground="{DynamicResource AccentBrush}" Margin="0,0,7,0"
-                                 VerticalAlignment="Center"/>
-                      <TextBlock Text="Confirmed sales" Style="{StaticResource KpiLabel}"/>
-                    </StackPanel>
-                    <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly"
-                             MaxHeight="27" Margin="0,6,0,0">
-                      <TextBlock x:Name="KpiCount" Style="{StaticResource KpiValue}" Margin="0"/>
-                    </Viewbox>
-                    <TextBlock Text="In the selected range" Style="{StaticResource KpiCaption}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
-          </UniformGrid>
-          <!-- Sales trend · drawn from the invoices already fetched for the drill-down.
-               A fixed 100x40 canvas inside a Viewbox, so the points are computed once in chart
-               space and the Viewbox does the scaling — no dependency on ActualWidth being
-               settled, which is where hand-laid charts usually go wrong. -->
-          <Border DockPanel.Dock="Top" Style="{StaticResource DashCard}" Margin="0,0,0,12">
-            <DockPanel>
-              <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                <StackPanel>
-                  <TextBlock Text="Sales trend" Style="{StaticResource DashHeading}"/>
-                  <TextBlock x:Name="TrendCaption" Style="{StaticResource DashSubheading}"/>
-                </StackPanel>
-                <TextBlock x:Name="TrendPeak" Style="{StaticResource ChartRowMeta}"
-                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
-              </Grid>
-              <Border Style="{StaticResource TrendSurface}" Height="180">
-                <Grid>
-                  <!-- No Viewbox. It scaled the stroke along with the geometry, and because the two
-                       axes scale by very different factors the line rendered as a wedge. The canvas
-                       fills the surface and RenderTrend plots into its real size. -->
-                  <!-- Background="Transparent" is load-bearing: a Canvas with no brush is not
-                       hit-testable in its empty areas, so only the 9px markers answered the mouse
-                       and hovering anywhere between them did nothing at all. -->
-                  <Canvas x:Name="TrendCanvas" ClipToBounds="True" Background="Transparent"
-                          SizeChanged="TrendCanvas_SizeChanged"
-                          MouseMove="TrendCanvas_MouseMove"
-                          MouseLeave="TrendCanvas_MouseLeave">
-                    <Polyline x:Name="TrendFill" Fill="{DynamicResource AccentSoftBrush}"
-                              Stroke="{x:Null}"/>
-                    <Polyline x:Name="TrendPath" Style="{StaticResource TrendLine}"/>
-
-                    <!-- Drawn above every plotted point, so the nearest one reads as picked out
-                         rather than merely pointed at. -->
-                    <Line x:Name="TrendRule" Visibility="Collapsed" StrokeThickness="1"
-                          Stroke="{DynamicResource BorderBrush}" StrokeDashArray="3 3"
-                          Panel.ZIndex="90"/>
-                    <Ellipse x:Name="TrendHighlight" Width="13" Height="13" Visibility="Collapsed"
-                             Panel.ZIndex="91" IsHitTestVisible="False"
-                             Fill="{DynamicResource AccentBrush}"
-                             Stroke="{DynamicResource SurfaceBrush}" StrokeThickness="2.5"/>
-                    <!-- The card lives inside the Canvas, not in a Popup. A Popup is a separate
-                         window: it needs a live PresentationSource to open, which makes it both
-                         untestable offscreen and prone to z-order and clipping surprises. A Border
-                         positioned on the canvas always renders and always clips with the chart. -->
-                    <Border x:Name="TrendTip" Visibility="Collapsed" Panel.ZIndex="99"
-                            IsHitTestVisible="False" CornerRadius="7" Padding="10,7"
-                            Background="{DynamicResource TextBrush}">
-                      <Border.Effect>
-                        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.28" Color="#000000"/>
-                      </Border.Effect>
-                      <StackPanel>
-                        <TextBlock x:Name="TipWhen" FontSize="11"
-                                   Foreground="{DynamicResource SurfaceBrush}" Opacity="0.75"/>
-                        <TextBlock x:Name="TipValue" FontSize="14" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SurfaceBrush}" Margin="0,2,0,0"/>
-                        <TextBlock x:Name="TipShare" FontSize="11"
-                                   Foreground="{DynamicResource SurfaceBrush}" Opacity="0.75"/>
-                      </StackPanel>
-                    </Border>
-                  </Canvas>
-
-                  <TextBlock x:Name="TrendEmpty" Style="{StaticResource DashSubheading}"
-                             HorizontalAlignment="Center" VerticalAlignment="Center"
-                             Visibility="Collapsed"
-                             Text="No invoices in this range to plot."/>
-                </Grid>
-              </Border>
-            </DockPanel>
-          </Border>
-
-          <!-- W4,W5,W6,W8,W10,W12,W13 · one bar list, seven breakdowns -->
-          <!-- MinHeight because this is now the last child of a DockPanel inside a ScrollViewer:
-               it is measured against infinite height, and the bar list's own ScrollViewer has no
-               natural height of its own, so without a floor the whole section measures to zero. -->
-          <Grid x:Name="DashSplit" Height="460" SizeChanged="DashSplit_SizeChanged">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition x:Name="DashChartCol" Width="*"/>
-              <ColumnDefinition x:Name="DashGapCol" Width="18"/>
-              <ColumnDefinition x:Name="DashDrillCol" Width="470"/>
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-              <RowDefinition Height="*"/>
-              <RowDefinition x:Name="DashStackGap" Height="0"/>
-              <RowDefinition x:Name="DashStackRow" Height="0"/>
-            </Grid.RowDefinitions>
-
-            <DockPanel x:Name="DashChartPanel" Grid.Column="0" Margin="0,8,8,0">
-              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
-                <TextBlock Text="Revenue contribution" Style="{StaticResource DashHeading}"
-                           Margin="0,0,12,0"/>
-                <ComboBox x:Name="BreakdownPicker" Width="260" SelectedIndex="0" SelectionChanged="Breakdown_Changed">
-                  <ComboBoxItem Tag="period">W4 · Sales by period</ComboBoxItem>
-                  <ComboBoxItem Tag="salesperson">W5 · Sales by salesperson</ComboBoxItem>
-                  <ComboBoxItem Tag="buyer">W6 · Sales by buyer</ComboBoxItem>
-                  <ComboBoxItem Tag="ageing">W10 · Receivables ageing</ComboBoxItem>
-                  <ComboBoxItem Tag="inventory">W11 · Inventory value by grade</ComboBoxItem>
-                  <ComboBoxItem Tag="inventory-aging">W12 · Inventory aging</ComboBoxItem>
-                  <ComboBoxItem Tag="broker-cost">W14 · Broker cost</ComboBoxItem>
-                </ComboBox>
-                <!-- Only "Sales by period" has a time axis to bucket, so this group collapses for
-                     every other breakdown rather than leaving a hole in the header. The caption
-                     goes with it: an unlabelled "day" beside a widget picker reads as a second
-                     widget, which is what made it look like it came and went at random. -->
-                <StackPanel x:Name="PeriodBucketGroup" Orientation="Horizontal"
-                            VerticalAlignment="Center" Margin="12,0,0,0">
-                  <TextBlock Text="grouped by" Style="{StaticResource DashSubheading}"
-                             VerticalAlignment="Center" Margin="0,0,8,0"/>
-                  <ComboBox x:Name="PeriodBucket" Width="90" SelectedIndex="0"
-                            SelectionChanged="Breakdown_Changed"
-                            AutomationProperties.Name="Group sales by day, week or month">
-                    <ComboBoxItem>day</ComboBoxItem><ComboBoxItem>week</ComboBoxItem><ComboBoxItem>month</ComboBoxItem>
-                  </ComboBox>
-                </StackPanel>
-              </StackPanel>
-
-              <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="InnerWheel">
-                <ItemsControl x:Name="BarList">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <!-- Same four bindings as before. The track behind the bar is what turns
-                           a ragged row of blocks into a chart: a short bar now reads against the
-                           full scale instead of floating on its own. -->
-                      <Grid Margin="0,3" Height="30">
-                        <!-- The row's own figures, not a restatement of the label. -->
-                        <Grid.ToolTip>
-                          <!-- ContentTemplate cleared: this is the one tooltip in the app whose
-                               content is a composed panel rather than a string, and the implicit
-                               ToolTip style in AppOverrides renders its content as wrapped TEXT.
-                               Left alone it would print the StackPanel's type name. Opting out
-                               here keeps that fix global without a template selector. -->
-                          <ToolTip ContentTemplate="{x:Null}">
-                            <StackPanel>
-                              <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
-                              <TextBlock Text="{Binding ValueText}" Margin="0,3,0,0"/>
-                              <TextBlock Text="{Binding Secondary}"
-                                         Foreground="{DynamicResource TextMutedBrush}"/>
-                            </StackPanel>
-                          </ToolTip>
-                        </Grid.ToolTip>
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="170"/><ColumnDefinition Width="*"/>
-                          <ColumnDefinition Width="210"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{Binding Label}"
-                                   Style="{StaticResource ChartRowLabel}" Margin="0,0,12,0"/>
-                        <!-- Star widths, not a pixel width. The bar used to be scaled to a fixed
-                             420px inside a track that takes whatever width is going, so the
-                             largest value filled about two thirds of its track and read as a
-                             fraction of itself. Two star columns make the bar an exact share of
-                             the track at any window size. -->
-                        <Grid Grid.Column="1" Margin="0,0,12,0">
-                          <Border Style="{StaticResource ChartTrack}"/>
-                          <Grid>
-                            <Grid.ColumnDefinitions>
-                              <ColumnDefinition Width="{Binding BarStar}"/>
-                              <ColumnDefinition Width="{Binding RestStar}"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Grid.Column="0" Style="{StaticResource ChartBar}"
-                                    HorizontalAlignment="Stretch"/>
-                          </Grid>
-                        </Grid>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal"
-                                    HorizontalAlignment="Right" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding DeltaText}" FontSize="11" Margin="0,0,10,0"
-                                     Foreground="{DynamicResource SuccessBrush}"
-                                     VerticalAlignment="Center"/>
-                          <TextBlock Text="{Binding Secondary}" Style="{StaticResource ChartRowMeta}"
-                                     Margin="0,0,10,0"/>
-                          <TextBlock Text="{Binding ValueText}" Style="{StaticResource ChartRowValue}"/>
-                        </StackPanel>
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </DockPanel>
-
-            <!-- drill-down: the invoices behind whatever is filtered -->
-            <Border x:Name="DashDrillCard" Grid.Column="2" Style="{StaticResource DashCard}" Margin="0,12,0,0">
-              <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                  <StackPanel>
-                    <TextBlock Text="Invoices in this view" Style="{StaticResource DashHeading}"/>
-                    <TextBlock x:Name="DrillCount" Style="{StaticResource DashSubheading}"/>
-                  </StackPanel>
-                </Grid>
-                <!-- Sorting is the DataGrid's own: every column below binds a real property, and
-                     the status column declares SortMemberPath so a template column sorts too. -->
-                <DataGrid x:Name="DrillGrid" BorderThickness="0" CanUserSortColumns="True"
-                          PreviewMouseWheel="InnerWheel">
-                  <DataGrid.Columns>
-                    <!-- Auto, not 118. "INV-2026-00004" is fourteen characters, which at this
-                         font comes to about 101px, and the cell charges 10px of padding on each
-                         side: 121. At 118 the last digit was cut off, so every invoice on the
-                         card read as INV-2026-0000 and two of them looked like the same invoice.
-                         Auto measures the real values, so it stays right when the year rolls over
-                         or the numbering passes five digits. MinWidth keeps the header from
-                         setting the floor on an empty card. -->
-                    <DataGridTextColumn Header="INVOICE NO" Binding="{Binding InvoiceNo}"
-                                        Width="Auto" MinWidth="132">
-                      <DataGridTextColumn.ElementStyle>
-                        <!-- Only for a value genuinely longer than Auto can place: it ellipsises
-                             rather than cutting mid-character, and the whole number is on hover.
-                             With Auto this should never fire; it is here so that if it ever does,
-                             it reads as truncated rather than as a different invoice. -->
-                        <Style TargetType="TextBlock">
-                          <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-                          <Setter Property="VerticalAlignment" Value="Center"/>
-                          <Setter Property="ToolTip" Value="{Binding InvoiceNo}"/>
-                        </Style>
-                      </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="BUYER" Binding="{Binding BuyerName}" Width="*"/>
-                    <!-- ScopedAmount, not AmountTotal: with a grade filter set this is that
-                         grade's share of the invoice, so the column adds up to the tile above it.
-                         Without one it is the invoice total, unchanged. -->
-                    <DataGridTextColumn Header="AMOUNT" Width="140" MinWidth="140"
-                                        Binding="{Binding ScopedAmount, Converter={StaticResource Money}}"
-                                        ElementStyle="{StaticResource Num}"
-                                        HeaderStyle="{StaticResource AppNumericHeader}"/>
-                    <!-- MinWidth, or the card squeezes it and "03-09-2026" reads "03-09-20",
-                         which is a date in the year 20. The floor is the measured width of a full
-                         dd-MM-yyyy plus the cell padding and the sort mark this column carries. -->
-                    <DataGridTextColumn Header="DATE" Width="96" MinWidth="96"
-                                        Binding="{Binding InvoiceDate, StringFormat=dd-MM-yyyy}"/>
-                    <DataGridTemplateColumn Header="STATUS" Width="104"
-                                            SortMemberPath="Outstanding"
-                                            CellTemplate="{StaticResource DrillStatusTemplate}"/>
-                  </DataGrid.Columns>
-                </DataGrid>
-              </DockPanel>
-            </Border>
-          </Grid>
-        </DockPanel>
-      </ScrollViewer>
-    </TabItem>
 
       <!-- ══ AUD-001 · audit, AUTH-002 · users, CFG · settings ═══════════ -->
       <TabItem Header="Audit">
