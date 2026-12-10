@@ -247,6 +247,15 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // Master Data shortcuts. Scoped by hand rather than by InputBindings: Ctrl+N and Ctrl+F
         // belong to other screens too, and a window-level binding would fire on all of them.
         PreviewKeyDown += MasterData_Keys;
+        PreviewKeyDown += (_, e) =>
+        {
+            // Esc leaves Stock report full screen -- unless the bucket history popup is open, which Esc closes first.
+            if (e.Key == Key.Escape && _reportFullHidden is not null && !HistoryPopup.IsOpen)
+            {
+                SetReportFullScreen(false);
+                e.Handled = true;
+            }
+        };
 
         DispositionGrid.ItemsSource = _dispositions;
 
@@ -292,9 +301,77 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // a DatePickerTextBox selects its whole contents when focused — so the app opened with the
         // date highlighted blue, looking like something was wrong with it. The date already defaults
         // to today; the buyer is the first real decision.
-        Loaded += (_, _) => BuyerPicker.Focus();
+        // The app opens on the Dashboard now (first tab), so only when Sales entry is showing.
+        Loaded += (_, _) => { if (SalesEntryTab.IsSelected) BuyerPicker.Focus(); };
 
-        _ = LoadPartiesAsync();
+        // The app opens on the Dashboard, and its first load must not race this one: until the
+        // policy, catalogue and buyers are in, the dashboard read came back with nothing to show.
+        // So the dashboard waits for it (LoadTabData) and is loaded once it is done.
+        _startup = LoadPartiesAsync();
+        _ = ReloadAfterStartupAsync();
+
+        // Buyer and Broker are as wide as the longest name on the page, never cut to "...".
+        // The GRID's item list, not _invoice.VisibleLines: _invoice is replaced when a draft is
+        // opened or the entry is reset, and a handler on the first one stopped firing.
+        ((System.Collections.Specialized.INotifyCollectionChanged)Grid.Items).CollectionChanged += (_, _) => QueuePartyWidths();
+        Grid.LoadingRow += (_, _) => QueuePartyWidths();
+    }
+
+    private Task? _startup;
+
+    private async Task ReloadAfterStartupAsync()
+    {
+        try { await _startup!; } catch { /* LoadPartiesAsync reports its own failures */ }
+        if (!SalesEntryTab.IsSelected) ReloadCurrentTab();
+    }
+
+    // ── Sales entry: Buyer / Broker column widths ──────────────────────────
+    private bool _partyWidthsQueued;
+
+    private void QueuePartyWidths()
+    {
+        if (_partyWidthsQueued) return;
+        _partyWidthsQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { _partyWidthsQueued = false; FitPartyColumns(); });
+    }
+
+    /// <summary>Each column fits its longest name on the page (cell text is 12pt; Buyer is SemiBold).</summary>
+    private void FitPartyColumns()
+    {
+        const double cellPad = 28;   // cell padding either side, plus room so the text never touches the next column
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double TextWidth(string s, FontWeight weight) => new FormattedText(s, CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight, new Typeface(Grid.FontFamily, FontStyles.Normal, weight, FontStretches.Normal),
+            12, Brushes.Black, dpi).WidthIncludingTrailingWhitespace;
+
+        double buyer = 0, broker = 0;
+        foreach (var line in Grid.Items.OfType<SaleLine>())
+        {
+            line.PropertyChanged -= PartyNameChanged;
+            line.PropertyChanged += PartyNameChanged;
+            buyer = Math.Max(buyer, TextWidth(line.DealBuyerName, FontWeights.SemiBold));
+            broker = Math.Max(broker, TextWidth(line.DealBrokerName, FontWeights.Normal));
+        }
+        FitColumn(SalesColBuyer, 110, buyer + cellPad);
+        FitColumn(SalesColBroker, 90, broker + cellPad);
+    }
+
+    /// <summary>
+    /// Sets a column to <paramref name="wanted"/> (never below <paramref name="floor"/>), and holds it.
+    /// MinWidth as well as Width: a Width alone did not hold on the Sales entry grid (star columns,
+    /// already wider than the window) and the names stayed cut to "...". The grid never draws a
+    /// column narrower than its MinWidth, so the name always fits.
+    /// </summary>
+    public static void FitColumn(DataGridColumn column, double floor, double wanted)
+    {
+        double w = Math.Max(floor, Math.Ceiling(wanted));
+        column.MinWidth = w;
+        column.Width = new DataGridLength(w);
+    }
+
+    private void PartyNameChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SaleLine.DealBuyerName) or nameof(SaleLine.DealBrokerName)) QueuePartyWidths();
     }
 
     // ── Sales entry ─────────────────────────────────────────────────────────
@@ -5629,9 +5706,19 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         sizeBox.SelectedIndex = 0;
     }
 
+    /// Conversion asks for the size BEFORE the grade (Dec 2026), so picking the grade keeps the size
+    /// already chosen. One this grade does not come in is cleared, never swapped for another.
+    public static void KeepSize(ComboBox gradeBox, ComboBox sizeBox)
+    {
+        long? chosen = (sizeBox.SelectedItem as SizeBucket)?.SizeId;
+        var sizes = Catalogue.SizesFor(gradeBox.SelectedItem as Grade).ToList();
+        sizeBox.ItemsSource = sizes;
+        sizeBox.SelectedItem = sizes.FirstOrDefault(z => z.SizeId == chosen);
+    }
+
     private void IntakeGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(IntakeGrade, IntakeSize);
-    private void ConvFromGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(ConvFromGrade, ConvFromSize);
-    private void ConvToGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(ConvToGrade, ConvToSize);
+    private void ConvFromGrade_Changed(object sender, SelectionChangedEventArgs e) => KeepSize(ConvFromGrade, ConvFromSize);
+    private void ConvToGrade_Changed(object sender, SelectionChangedEventArgs e) => KeepSize(ConvToGrade, ConvToSize);
     private void RejGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(RejGrade, RejSize);
     private void AdjGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(AdjGrade, AdjSize);
     private void LedgerGrade_Changed(object sender, SelectionChangedEventArgs e) => FillSizes(LedgerGrade, LedgerSize);
@@ -5774,7 +5861,11 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         var (fromGrade, fromSize) = Pick(ConvFromGrade, ConvFromSize);
         var (toGrade, toSize) = Pick(ConvToGrade, ConvToSize);
         if (fromGrade is null || fromSize is null || toGrade is null || toSize is null)
-        { Field(fromGrade is null || fromSize is null ? ConvFromGrade : ConvToGrade, "Pick both sides"); return; }
+        {
+            Field(fromSize is null ? ConvFromSize : fromGrade is null ? ConvFromGrade
+                  : toSize is null ? ConvToSize : ConvToGrade, "Pick a size and grade on both sides");
+            return;
+        }
 
         // A conversion moves carats from one bucket to another. Both sides the same is not a
         // conversion — it books a movement out and a movement in for the same bucket, leaving the
@@ -5797,12 +5888,14 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         WriteResult result;
         using (Busy((Button)sender, "Converting…"))
             result = await Repo.ConvertAsync(fromGrade.GradeId, fromSize.SizeId,
-                                             toGrade.GradeId, toSize.SizeId, weight, price);
+                                             toGrade.GradeId, toSize.SizeId, weight, price,
+                                             remark: ConvRemark.Text.Trim());
 
         if (!result.Ok) { Say(result.Failure!); return; }
 
         ConvWeight.Text = "";
         ConvPrice.Text = "";
+        ConvRemark.Text = "";
         CountOp(OpKpiConvert, ref _opConversions);
         RefreshLedgerIfShowing(fromGrade, fromSize);
         RefreshLedgerIfShowing(toGrade, toSize);
@@ -8314,6 +8407,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private List<VStockMovement> _sales = [];
     private List<VSalesLine>? _saleLines;
 
+    /// Memo Stock per (grade, size), from the memos' own holds; null when it could not be read.
+    private Dictionary<(long Grade, long Size), decimal>? _memoHeld;
+
     /// <summary>
     /// The sieve columns the last imported stock sheet CARRIED, which is not the same thing as
     /// the sieves holding stock.
@@ -8660,6 +8756,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         if (await Read(Repo.SalesAsync) is { } sold) _sales = sold;
         // The Sales report's own rows (every posted sales line), so SALES reads as it does (Dec 2026).
         if (await Read(Repo.PostedSalesLinesAsync) is { } saleLines) _saleLines = saleLines;
+        // The carats out on memo: they are out of On hand, and still part of Total stock.
+        _memoHeld = await Read(async () =>
+            MemoStore.HeldByMemos(await Repo.ReservationsAsync(), await MemoStore.LoadAsync()));
 
         // The size tick-boxes are built once, from the catalogue, so a size added to the Size
         // Master appears here without this report knowing about it in advance.
@@ -8968,6 +9067,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         ReportTable.Children.Clear();
         ReportTable.ColumnDefinitions.Clear();
         ReportTable.RowDefinitions.Clear();
+        _reportGradeRows.Clear();
 
         SyncReportAllSizes();
 
@@ -9001,12 +9101,15 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             .ThenBy(code => code, StringComparer.Ordinal)
             .ToList();
 
-        // LedgerCt, not BalanceCt. This sheet is a ledger document: TOTAL - SALES = ON HAND, and
-        // reserved carats are in neither term, so reading the available balance made the moment a
-        // sales entry held 5 ct look like 5 ct that had ceased to exist. A parcel spoken for is
-        // still in the safe, and a stock take would still count it. See 0044.
+        // AVAILABLE stock (Dec 2026, on request): BalanceCt, the ledger less the carats held by
+        // sales entries and memos, so every cell, subtotal, TOTAL and On hand / Total stock card
+        // shows what can actually be sold. It used to print LedgerCt (0044).
+        //
+        // Edit mode still shows LedgerCt: a correction sets the ledger, and starting it from the
+        // available figure would write the held carats in or out by mistake.
         decimal Weight(string grade, string size) =>
-            _reportRows.FirstOrDefault(r => r.GradeCode == grade && r.SizeCode == size)?.LedgerCt ?? 0m;
+            _reportRows.FirstOrDefault(r => r.GradeCode == grade && r.SizeCode == size) is { } x
+                ? (ReportEditing ? x.LedgerCt : x.BalanceCt) : 0m;
         // Cost where there is stock to have a cost; otherwise what the sheet printed.
         //
         // The two are different facts and the fallback only ever fires where the first cannot
@@ -9038,15 +9141,14 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
         bool anything = sizes.Count > 0 && grades.Count > 0;
         ReportEmpty.Visibility = anything ? Visibility.Collapsed : Visibility.Visible;
-        ReportTitleBox.Visibility = anything ? Visibility.Visible : Visibility.Collapsed;
         if (!anything)
         {
             ReportChip.Text = "Nothing to show";
             // Zeroed, not left as they were. A band still reading 145 ct over an empty sheet is a
             // figure describing a set that is no longer on screen, which is worse than a dash.
-            ReportTotalStock.Text = ReportSales.Text = ReportOnHand.Text = "0.00 ct";
-            ReportTotalStockAvg.Text = ReportSalesAvg.Text = ReportOnHandAvg.Text = "—";
-            ReportTotalStockValue.Text = ReportSalesValue.Text = ReportOnHandValue.Text = "—";
+            ReportTotalStock.Text = ReportSales.Text = ReportMemo.Text = ReportOnHand.Text = "0.00 ct";
+            ReportTotalStockAvg.Text = ReportSalesAvg.Text = ReportMemoAvg.Text = ReportOnHandAvg.Text = "—";
+            ReportTotalStockValue.Text = ReportSalesValue.Text = ReportMemoValue.Text = ReportOnHandValue.Text = "—";
             ReportSalesNote.Text = "Nothing sold from these buckets";
             ReportBandScope.Text = "";
             return;
@@ -9092,6 +9194,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             decimal MemberSum(string size) => members.Sum(m => Weight(m, size));
 
             row++; AddRow();
+            _reportGradeRows.Add(row);
             var nameCell = ReportCell(combined ? label : GradeLabel(grade), false, TextAlignment.Right,
                                       CellRule, figure: false);
             if (combined) nameCell.ToolTip = ReportGroupTip(label, members, m => sizes.Sum(z => Weight(m, z)));
@@ -9260,7 +9363,64 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         System.Windows.Controls.Grid.SetColumnSpan(sizeRow, sizes.Count * 2);
         ReportTable.Children.Insert(2 * sizes.Count, sizeRow);
 
-        DrawStockReportTotals(sizes, grades, Weight, Rate);
+        DrawStockReportTotals(sizes, grades, everyGrade, Weight, Rate);
+        AddReportOverlays();
+    }
+
+    // ── Stock report: row hover and clicked cell (Dec 2026) ───────────────────
+    // Two overlays on top of the sheet that never take the mouse, so every click still reaches
+    // the cell under it: a light tint across the row under the pointer, and an accent border
+    // round the cell last clicked.
+    private readonly HashSet<int> _reportGradeRows = [];
+    private Border? _reportHover, _reportPick;
+
+    private void AddReportOverlays()
+    {
+        int span = Math.Max(1, ReportTable.ColumnDefinitions.Count);
+        _reportHover = new Border { IsHitTestVisible = false, Visibility = Visibility.Collapsed, Opacity = 0.14 };
+        _reportHover.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        System.Windows.Controls.Grid.SetColumnSpan(_reportHover, span);
+        _reportPick = new Border { IsHitTestVisible = false, Visibility = Visibility.Collapsed, BorderThickness = new Thickness(2) };
+        _reportPick.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        Panel.SetZIndex(_reportHover, 1000);
+        Panel.SetZIndex(_reportPick, 1001);
+        ReportTable.Children.Add(_reportHover);
+        ReportTable.Children.Add(_reportPick);
+    }
+
+    /// The sheet's own cell (a direct child of ReportTable) under the mouse, if it is in a grade row.
+    private UIElement? ReportCellAt(object source)
+    {
+        var d = source as DependencyObject;
+        while (d is not null && !(d is UIElement u && VisualTreeHelper.GetParent(u) == ReportTable))
+            d = VisualTreeHelper.GetParent(d);
+        return d is UIElement cell && _reportGradeRows.Contains(System.Windows.Controls.Grid.GetRow(cell)) ? cell : null;
+    }
+
+    private void ReportTable_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_reportHover is null) return;
+        if (ReportCellAt(e.OriginalSource) is { } cell)
+        {
+            System.Windows.Controls.Grid.SetRow(_reportHover, System.Windows.Controls.Grid.GetRow(cell));
+            _reportHover.Visibility = Visibility.Visible;
+        }
+        else _reportHover.Visibility = Visibility.Collapsed;
+    }
+
+    private void ReportTable_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_reportHover is not null) _reportHover.Visibility = Visibility.Collapsed;
+    }
+
+    /// Preview, so the border moves before the cell's own click opens the history or a correction.
+    private void ReportTable_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_reportPick is null || ReportCellAt(e.OriginalSource) is not { } cell) return;
+        System.Windows.Controls.Grid.SetRow(_reportPick, System.Windows.Controls.Grid.GetRow(cell));
+        System.Windows.Controls.Grid.SetColumn(_reportPick, System.Windows.Controls.Grid.GetColumn(cell));
+        System.Windows.Controls.Grid.SetColumnSpan(_reportPick, System.Windows.Controls.Grid.GetColumnSpan(cell));
+        _reportPick.Visibility = Visibility.Visible;
     }
 
     /// <summary>The theme brush that tints the i-th size shown on the Stock report; eight, cycled.</summary>
@@ -9276,12 +9436,16 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// type: "intake" green, "sale" blue, "rejection" red (the whole row, light), "conversion"
     /// purple, "adjust" amber -- the amber the report already marks a hand-corrected figure with.
     /// </summary>
-    public sealed record StockHistoryRow(DateOnly Date, string Kind, string Qty, string Reason, string Tone = "");
+    /// From: where a conversion's carats came from (blank for other types). Price: the entry's price
+    /// per carat as the ledger records it (sale price for sales, cost for intake and conversions).
+    public sealed record StockHistoryRow(DateOnly Date, string Kind, string Qty, string Reason, string Tone = "",
+                                         string From = "", string Price = "");
 
     /// <summary>
     /// The pop-up opened by clicking a Stock report figure: every ledger entry of the bucket, newest
     /// first. Read through Repo.MovementsAsync, the same read as Show movements; nothing is written.
     /// </summary>
+    private bool _historyDividerHooked;
     private async Task ShowStockHistoryAsync(FrameworkElement cell, List<string> grades, string sizeCode,
                                              string title)
     {
@@ -9290,23 +9454,62 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         HistoryHint.Text = "Loading…";
         HistoryGrid.ItemsSource = null;
         HistoryPopup.IsOpen = true;
+        if (!_historyDividerHooked)
+        {
+            _historyDividerHooked = true;
+            // Columns size to their cells, so the line follows Date + Type + Qty as they change.
+            HistoryGrid.LayoutUpdated += (_, _) =>
+            {
+                double left = HistoryGrid.BorderThickness.Left + HistoryGrid.Columns.Take(3).Sum(c => c.ActualWidth);
+                if (HistoryDivider.Margin.Left != left) HistoryDivider.Margin = new Thickness(left, 0, 0, 0);
+            };
+        }
 
         // No page veil: the pop-up is already open and says "Loading…" itself, and veiling the
         // whole report for one bucket's ledger made every click look like the page reloading.
+        // Plus what the Reason column needs: the invoice and buyer behind each sale line, the other
+        // half of each conversion (its size), and the memos that hold carats here.
+        List<VSalesLine> saleLines = [];
+        List<SalesInvoice> invoices = [];
+        List<VStockMovement> conversions = [];
+        List<MemoEntry> memos = [];
         var rows = await Read(async () =>
         {
             var all = new List<VStockMovement>();
             foreach (var g in grades) all.AddRange(await Repo.MovementsAsync(g, sizeCode));
+            var lineIds = all.Where(m => m.RefType == "sales_line" && m.RefId is not null).Select(m => m.RefId!.Value).ToList();
+            saleLines = await Repo.SaleLinesAsync(lineIds);
+            // Cancel, rejection-hold and imported-invoice corrections point at the invoice itself.
+            var invoiceIds = saleLines.Select(l => l.InvoiceId)
+                .Concat(all.Where(m => m.RefType is "cancel" or "rejection_hold" or "import_edit" && m.RefId is not null).Select(m => m.RefId!.Value))
+                .ToList();
+            invoices = await Repo.InvoicesByIdAsync(invoiceIds);
+            if (all.Any(m => m.RefType == "conversion")) conversions = await Repo.ConversionsAsync();
+            memos = await MemoStore.LoadAsync();
             return all;
         }, veil: false);
         if (rows is null) { HistoryHint.Text = "Could not load the history."; return; }
         // A quicker click on another cell may have re-pointed the pop-up while this one loaded.
         if (!ReferenceEquals(HistoryPopup.PlacementTarget, cell)) return;
 
-        HistoryGrid.ItemsSource = StockHistoryRows(rows, nameGrade: grades.Count > 1);
-        HistoryHint.Text = rows.Count == 0
+        var buyers = _invoice.Buyers.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First().Name);
+        var look = new HistoryLookups(
+            saleLines.GroupBy(l => l.LineId).ToDictionary(g => g.Key, g => g.First().InvoiceId),
+            invoices.GroupBy(i => i.InvoiceId).ToDictionary(g => g.Key, g => (g.First().InvoiceNo ?? "",
+                g.First().BuyerId is long b && buyers.TryGetValue(b, out var n) ? n : g.First().BuyerText ?? "")),
+            conversions);
+        var history = StockHistoryRows(rows, nameGrade: grades.Count > 1, look)
+            .Concat(MemoHistoryRows(memos, grades, sizeCode, nameGrade: grades.Count > 1))
+            .OrderByDescending(h => h.Date)      // stable: same-day ledger rows keep their order
+            .ToList();
+        HistoryGrid.ItemsSource = history;
+        HistoryHint.Text = history.Count == 0
             ? "Nothing has been taken in, sold or adjusted here."
-            : $"{rows.Count} entr{(rows.Count == 1 ? "y" : "ies")}. Rejections are a record, not a deduction.";
+            : $"{history.Count} entr{(history.Count == 1 ? "y" : "ies")}. Rejections are a record, not a deduction.";
+        // The report shows AVAILABLE stock, so say what is held here and left out of it.
+        decimal held = _reportRows.Where(r => grades.Contains(r.GradeCode) && r.SizeCode == sizeCode).Sum(r => r.ReservedCt);
+        if (held != 0m && !ReportEditing)
+            HistoryHint.Text += $" {held:N4} ct is held by sales entries and memos and not counted in the report.";
     }
 
     /// <summary>
@@ -9315,7 +9518,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// a rejection moves nothing (0055) so it is shown unsigned. PURE, so a probe can check it.
     /// </summary>
     public static List<StockHistoryRow> StockHistoryRows(IEnumerable<VStockMovement> moves,
-                                                           bool nameGrade = false) =>
+                                                           bool nameGrade = false,
+                                                           HistoryLookups? look = null) =>
         moves.OrderByDescending(m => m.MovementDate).ThenByDescending(m => m.MovementId)
              .Select(m =>
              {
@@ -9326,7 +9530,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                      Movement.REJECTION   => "Rejection",
                      Movement.CONVERT_IN  => "Conversion in",
                      Movement.CONVERT_OUT => "Conversion out",
-                     Movement.ADJUST      => m.RefType == "rejection_hold" ? "Rejection hold" : "Adjustment",
+                     Movement.ADJUST      => m.RefType is "rejection_hold" or "rej_hold_mvmt" ? "Rejection hold" : m.RefType == "cancel" ? "Invoice cancelled" : "Adjustment",
                      _                    => m.MovementType,
                  };
                  decimal signed = m.MovementType switch
@@ -9341,22 +9545,149 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                  var why = new List<string>();
                  // A combined "II" cell mixes grades, so each line names its own.
                  if (nameGrade) why.Add(GradeLabel(m.GradeCode));
-                 if (!string.IsNullOrWhiteSpace(m.Reason)) why.Add(m.Reason!);
-                 if (m.CounterpartyGradeCode is { Length: > 0 } other)
-                     why.Add(m.MovementType == Movement.CONVERT_IN ? $"from {GradeLabel(other)}" : $"to {GradeLabel(other)}");
-                 if (m.RefType is { Length: > 0 } rt) why.Add(m.RefId is long id ? $"{rt} #{id}" : rt);
+                 why.Add(HistoryReason(m, look));
                  string tone = m.MovementType switch
                  {
                      Movement.INTAKE                             => "intake",
                      Movement.SALE                               => "sale",
                      Movement.REJECTION                          => "rejection",
                      Movement.CONVERT_IN or Movement.CONVERT_OUT => "conversion",
-                     Movement.ADJUST                             => m.RefType == "rejection_hold" ? "rejection" : "adjust",
+                     Movement.ADJUST                             => m.RefType is "rejection_hold" or "rej_hold_mvmt" ? "rejection" : "adjust",
                      _                                           => "",
                  };
-                 return new StockHistoryRow(m.MovementDate, kind, qty, string.Join(" · ", why), tone);
+                 return new StockHistoryRow(m.MovementDate, kind, qty, string.Join(" · ", why.Where(w => w.Length > 0)), tone,
+                                           ConversionFrom(m, look), m.PricePerCt is decimal p ? p.ToString("N2") : "—");
              })
              .ToList();
+
+    /// <summary>What the Stock history needs to word its reasons: each sale line's invoice, each
+    /// invoice's number and buyer (cancelled ones included), and both halves of every conversion.</summary>
+    public sealed record HistoryLookups(
+        IReadOnlyDictionary<long, long> LineInvoice,
+        IReadOnlyDictionary<long, (string No, string Buyer)> Invoices,
+        IReadOnlyList<VStockMovement> Conversions);
+
+    /// <summary>
+    /// The plain-words reason for one ledger entry (Dec 2026), for every ref_type the database
+    /// writes: sales_line, cancel, import_edit, rejection_hold, rej_hold_mvmt, rough_intake,
+    /// stock_import, manual, conversion. Texts the database composes ("Edit of invoice …",
+    /// "Reversal of invoice 18119: …", "0055: …") are reworded; what a person typed is kept.
+    /// </summary>
+    public static string HistoryReason(VStockMovement m, HistoryLookups? look = null)
+    {
+        string typed = string.IsNullOrWhiteSpace(m.Reason) ? "" : m.Reason!.Trim();
+        static string Join(params string[] parts) => string.Join(" · ", parts.Where(p => p.Length > 0));
+        // The person's own words inside a database-composed note: after "Edit of invoice X: " or
+        // "Reversal of invoice N: ".
+        string note = typed;
+        if (typed.StartsWith("Edit of invoice") || typed.StartsWith("Reversal of invoice"))
+            note = typed.IndexOf(": ", StringComparison.Ordinal) is int c and >= 0 ? typed[(c + 2)..].Trim() : "";
+        string because = note.Length > 0 ? $"reason: {note}" : "";
+
+        string Invoice(long? invoiceId)
+        {
+            if (invoiceId is long i && look?.Invoices.TryGetValue(i, out var v) == true)
+                return $"invoice {(v.No.Length > 0 ? v.No : $"#{i}")}{(v.Buyer.Length > 0 ? $" ({v.Buyer})" : "")}";
+            return invoiceId is long j ? $"invoice #{j}" : "an invoice";
+        }
+
+        switch (m.RefType)
+        {
+            case "sales_line":
+            {
+                long? inv = m.RefId is long line && look?.LineInvoice.TryGetValue(line, out var iv) == true ? iv : null;
+                (string No, string Buyer) v = default;
+                bool known = inv is long ii && look!.Invoices.TryGetValue(ii, out v);
+                string buyer = known && v.Buyer.Length > 0 ? v.Buyer : "the buyer";
+                string on = known && v.No.Length > 0 ? $" on invoice {v.No}" : " on a Sales entry";
+                string what = m.MovementType == Movement.REJECTION
+                    ? $"Rejected by {buyer}{on} (recorded only, stock not reduced)"
+                    : $"Sold to {buyer}{on}";
+                return Join(what, typed.StartsWith("Edit of invoice") ? $"invoice edited, {because}".TrimEnd(',', ' ') : typed);
+            }
+            case "cancel":
+            {
+                string inv = Invoice(m.RefId);
+                inv = char.ToUpper(inv[0]) + inv[1..];
+                return Join(typed.Contains("rejection hold") ? $"{inv} cancelled · its held rejection released"
+                                                             : $"{inv} cancelled · carats back to stock", because);
+            }
+            case "import_edit":
+                return Join($"Imported {Invoice(m.RefId)} corrected", because);
+            case "rejection_hold":
+                return $"Rejected carats kept out of stock for review · {Invoice(m.RefId)}";
+            case "rej_hold_mvmt":
+                return "Rejected carats kept out of stock for review (rejection recorded before Oct 2026)";
+            case "rough_intake":
+                return Join("Rough stock bought and taken in (Intake & movements)", typed);
+            case "stock_import":
+                return Join("Opening stock imported from the stock sheet", typed);
+            case "manual":
+                return typed.Length > 0 ? $"Manual correction: {typed}" : "Manual stock correction";
+        }
+        if (m.MovementType is Movement.CONVERT_IN or Movement.CONVERT_OUT)
+        {
+            string here = $"{GradeLabel(m.GradeCode)} ({m.SizeCode})";
+            string otherGrade = m.CounterpartyGradeCode is { Length: > 0 } g ? GradeLabel(g) : "";
+            var twin = ConversionTwin(m, look);
+            string there = twin is not null ? $"{GradeLabel(twin.GradeCode)} ({twin.SizeCode})" : otherGrade;
+            string conv = there.Length == 0 ? "Converted to another grade or size"
+                : m.MovementType == Movement.CONVERT_OUT ? $"Converted from {here} to {there}"
+                                                         : $"Converted from {there} to {here}";
+            return Join(conv, typed);
+        }
+        string fallback = m.MovementType switch
+        {
+            Movement.INTAKE    => "Stock taken in",
+            Movement.SALE      => "Sold",
+            Movement.REJECTION => "Rejected (recorded only, stock not reduced)",
+            Movement.ADJUST    => "Stock correction",
+            _                  => "Stock movement",
+        };
+        return typed.Length > 0 ? typed : fallback;
+    }
+
+    /// The other half of a conversion: same moment and weight, opposite direction, grades swapped.
+    private static VStockMovement? ConversionTwin(VStockMovement m, HistoryLookups? look) =>
+        look?.Conversions.FirstOrDefault(c => c.MovementId != m.MovementId
+            && c.CreatedAt == m.CreatedAt && c.WeightCt == m.WeightCt && c.MovementType != m.MovementType
+            && c.GradeCode == m.CounterpartyGradeCode && c.CounterpartyGradeCode == m.GradeCode);
+
+    /// The FROM column: a conversion's source grade and size; blank for every other type.
+    public static string ConversionFrom(VStockMovement m, HistoryLookups? look = null) => m.MovementType switch
+    {
+        Movement.CONVERT_OUT => $"{GradeLabel(m.GradeCode)} ({m.SizeCode})",
+        Movement.CONVERT_IN  => ConversionTwin(m, look) is { } t ? $"{GradeLabel(t.GradeCode)} ({t.SizeCode})"
+                              : m.CounterpartyGradeCode is { Length: > 0 } g ? GradeLabel(g) : "",
+        _                    => "",
+    };
+
+    /// <summary>
+    /// Memo entry rows for the Stock history (Dec 2026). A memo is not a ledger entry: its carats
+    /// are HELD out of Available while it is out, and given back when it is deleted. Shown so the
+    /// pop-up explains the held carats; nothing here is read from or written to the ledger.
+    /// </summary>
+    public static List<StockHistoryRow> MemoHistoryRows(IEnumerable<MemoEntry> memos, IReadOnlyCollection<string> grades,
+                                                        string sizeCode, bool nameGrade = false)
+    {
+        var rows = new List<StockHistoryRow>();
+        foreach (var memo in memos)
+            foreach (var l in memo.Lines.Where(l => grades.Contains(l.GradeCode) && l.SizeCode == sizeCode))
+            {
+                string g = nameGrade ? GradeLabel(l.GradeCode) + " · " : "";
+                string to = $"{memo.MemoNo} to {memo.BuyerName}{(memo.BrokerName is { Length: > 0 } b ? $" (broker {b})" : "")}";
+                rows.Add(new StockHistoryRow(DateOnly.FromDateTime(memo.Date), "Memo out",
+                    (-l.WeightCt).ToString("+#,0.0000;-#,0.0000;0.0000"),
+                    $"{g}Given out on memo {to}" + (memo.IsDeleted ? "" : " · held out of stock until the memo is deleted"), "adjust",
+                    Price: l.PricePerCt.ToString("N2")));
+                if (memo.DeletedAt is { } at)
+                    rows.Add(new StockHistoryRow(DateOnly.FromDateTime(at), "Memo returned",
+                        l.WeightCt.ToString("+#,0.0000;-#,0.0000;0.0000"),
+                        $"{g}Memo {memo.MemoNo} deleted{(memo.DeletedBy is { Length: > 0 } by ? $" by {by}" : "")} · carats back to stock", "adjust",
+                        Price: l.PricePerCt.ToString("N2")));
+            }
+        return rows;
+    }
 
     /// <summary>
     /// The Stock report's rows: one per grade, except FL and NO II, which the office reads as
@@ -9446,7 +9777,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// The rate is weighted by carats, not averaged: averaging the rates would give a bucket
     /// holding 0.16 ct the same say as one holding 53.97 ct.
     /// </summary>
-    private void DrawStockReportTotals(List<string> sizes, List<string> grades,
+    /// <param name="everyGrade">The sheet's grades before "Hide grades with no stock": one whose
+    /// whole stock is out on memo is hidden by it, and its carats still belong in the tiles.</param>
+    private void DrawStockReportTotals(List<string> sizes, List<string> grades, List<string> everyGrade,
                                        Func<string, string, decimal> weight,
                                        Func<string, string, decimal> rate)
     {
@@ -9501,12 +9834,14 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                                          : (grandValue / grandWeight).ToString("N0"),
                        true, TextAlignment.Right, none, figure: true, secondary: true), totalRow, 2));
 
-        // Total Stock . Sales . On Hand, for exactly the grades and sieves this sheet is showing.
+        // TOTAL STOCK = SALES + MEMO STOCK + ON HAND (Dec 2026), for the grades and sieves shown.
         //
-        // grandWeight is the sheet's own total, so ON HAND is the figure the table below adds up to
-        // and cannot drift from it. TOTAL is derived as on-hand plus sales, which is what makes
-        // TOTAL - SALES = ON HAND true whatever the filters are set to, rather than an identity
-        // that happens to hold until someone rejects a parcel.
+        // A memo's hold lowers On hand (v_stock_position takes it off balance_ct) and raises Memo
+        // stock by the same carats, so Sales and Total do not move when a memo is made, edited or
+        // deleted. Both are valued at the bucket's cost, so Total's value does not move either.
+        //
+        // On hand is what the table below adds up to -- except in Edit mode, where the table shows
+        // the ledger: counted from that, carats on memo would be in On hand and in Memo stock both.
         //
         // Filtered on the SAME grade and sieve lists the sheet was drawn from, so narrowing the
         // sieves narrows all three figures together.
@@ -9523,23 +9858,41 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // and grades the sheet shows -- carats are Selection ct, value is the final Amount (after
         // Less 1 / Less 2 and broker), and Avg rate is Amount / Selection, as the Sales report
         // works it out for "All time". The movements above are only the fallback if those lines
-        // could not be read. TOTAL stays On hand + Sales.
+        // could not be read.
         if (_saleLines is { } lines)
         {
             soldCt = pricedCt = lines.Sum(l => l.SelectionCt);
             soldValue = lines.Sum(l => l.Amount);
         }
         static string Avg(decimal value, decimal ct) => ct == 0m ? "—" : $"{Money.Exact(Math.Round(value / ct, 2))} / ct";
-        ReportOnHandValue.Text = Money.Exact(Math.Round(grandValue, 2));
-        ReportSalesValue.Text = Money.Exact(Math.Round(soldValue, 2));
-        ReportTotalStockValue.Text = Money.Exact(Math.Round(grandValue + soldValue, 2));
 
-        ReportOnHand.Text = $"{grandWeight:N2} ct";
+        var onSheet = everyGrade.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var (handCt, handValue, memoCt, memoValue) = OnHandAndMemo(
+            _reportRows.Where(r => onSheet.Contains(r.GradeCode) && shownSizes.Contains(r.SizeCode)),
+            _memoHeld ?? [], rate);
+
+        ReportOnHandValue.Text = Money.Exact(Math.Round(handValue, 2));
+        ReportSalesValue.Text = Money.Exact(Math.Round(soldValue, 2));
+        ReportOnHand.Text = $"{handCt:N2} ct";
         ReportSales.Text = $"{soldCt:N2} ct";
-        ReportTotalStock.Text = $"{grandWeight + soldCt:N2} ct";
-        ReportOnHandAvg.Text = Avg(grandValue, grandWeight);
+        ReportOnHandAvg.Text = Avg(handValue, handCt);
         ReportSalesAvg.Text = Avg(soldValue, pricedCt);
-        ReportTotalStockAvg.Text = Avg(grandValue + soldValue, grandWeight + pricedCt);
+        if (_memoHeld is null)
+        {
+            // Not read: a dash, not a Total that is short by whatever is out on memo.
+            ReportMemo.Text = ReportMemoValue.Text = ReportMemoAvg.Text = "—";
+            ReportTotalStock.Text = ReportTotalStockValue.Text = ReportTotalStockAvg.Text = "—";
+        }
+        else
+        {
+            decimal totalValue = handValue + memoValue + soldValue;
+            ReportMemo.Text = $"{memoCt:N2} ct";
+            ReportMemoValue.Text = Money.Exact(Math.Round(memoValue, 2));
+            ReportMemoAvg.Text = Avg(memoValue, memoCt);
+            ReportTotalStock.Text = $"{handCt + memoCt + soldCt:N2} ct";
+            ReportTotalStockValue.Text = Money.Exact(Math.Round(totalValue, 2));
+            ReportTotalStockAvg.Text = Avg(totalValue, handCt + memoCt + pricedCt);
+        }
         ReportSalesNote.Text = soldCt == 0m ? "Nothing sold from these buckets"
                                             : "Carats sold to date";
         ReportBandScope.Text = $"{grades.Count} grade(s) × {sizes.Count} sieve(s)";
@@ -9547,6 +9900,21 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         ReportChip.Text = $"{grandWeight:N2} ct";
         ReportSubtitle.Text = $"{grades.Count} grade(s) × {sizes.Count} size(s) · "
                             + $"{string.Join(", ", sizes.Select(SizeLabel))} · as at {DateTime.Now:dd MMM yyyy}";
+    }
+
+    /// On hand (available) and Memo stock over these buckets, in carats and at cost. PURE.
+    public static (decimal HandCt, decimal HandValue, decimal MemoCt, decimal MemoValue) OnHandAndMemo(
+        IEnumerable<VStockPosition> buckets, IReadOnlyDictionary<(long Grade, long Size), decimal> memoHeld,
+        Func<string, string, decimal> rate)
+    {
+        decimal handCt = 0m, handValue = 0m, memoCt = 0m, memoValue = 0m;
+        foreach (var b in buckets)
+        {
+            decimal cost = rate(b.GradeCode, b.SizeCode), memo = memoHeld.GetValueOrDefault((b.GradeId, b.SizeId));
+            handCt += b.BalanceCt; handValue += b.BalanceCt * cost;
+            memoCt += memo; memoValue += memo * cost;
+        }
+        return (handCt, handValue, memoCt, memoValue);
     }
 
     private void CopyUserId_Click(object sender, RoutedEventArgs e)
@@ -9742,6 +10110,42 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         [.. sizes.Where(s => s.Active)];
 
     /// Menu icon in the top bar (Dec 2026): hides or shows the left menu.
+    // ── Stock report: full screen (Dec 2026) ──────────────────────────────
+    // The sheet alone: the top bar, side menu and the page's header, filters and totals are hidden,
+    // and the window fills the screen. Whatever was showing before comes back exactly as it was.
+    private List<(UIElement El, Visibility Was)>? _reportFullHidden;
+    private (WindowState State, WindowStyle Style) _reportFullWindow;
+
+    private void ReportFullScreen_Click(object sender, RoutedEventArgs e) => SetReportFullScreen(_reportFullHidden is null);
+
+    private void SetReportFullScreen(bool on)
+    {
+        if (on == _reportFullHidden is not null) return;
+        if (on)
+        {
+            var hide = new List<UIElement> { TopBar, ReportHeaderCard, ReportToolbar, ReportKpis };
+            if (Tabs.Template.FindName("NavRail", Tabs) is UIElement rail) hide.Add(rail);
+            _reportFullHidden = hide.Select(el => (el, el.Visibility)).ToList();
+            foreach (var el in hide) el.Visibility = Visibility.Collapsed;
+            ReportExitFullScreen.Visibility = Visibility.Visible;
+            if (ReportScroll.Content is FrameworkElement sheet) sheet.VerticalAlignment = VerticalAlignment.Center;
+
+            _reportFullWindow = (WindowState, WindowStyle);
+            WindowStyle = WindowStyle.None;
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;   // re-maximise so it covers the taskbar
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            foreach (var (el, was) in _reportFullHidden!) el.Visibility = was;
+            _reportFullHidden = null;
+            ReportExitFullScreen.Visibility = Visibility.Collapsed;
+            if (ReportScroll.Content is FrameworkElement sheet) sheet.VerticalAlignment = VerticalAlignment.Top;
+            WindowStyle = _reportFullWindow.Style;
+            WindowState = _reportFullWindow.State;
+        }
+    }
+
     private void MenuToggle_Click(object sender, RoutedEventArgs e)
     {
         if (Tabs.Template.FindName("NavRail", Tabs) is FrameworkElement rail)
@@ -11419,6 +11823,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         FieldError.ClearAll();
 
         string header = tab.Header?.ToString() ?? "";
+        if (header != "Stock report") SetReportFullScreen(false);   // full screen belongs to the Stock report
         ScreenTitle.Text = header;
         ScreenSub.Text = ScreenSubtitles.GetValueOrDefault(header, "");
         Status.Text = "";                      // a message belongs to the screen that raised it
@@ -11442,6 +11847,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             // its focus ring on a field nobody had chosen, and put the caret on the one header
             // value that is already correct. Focus belongs where the work starts.
             case "Sales entry":
+                QueuePartyWidths();
                 FocusWhereEntryResumes();
                 _ = LoadConfirmedTodayAsync();
                 if (_importedSales is null) _ = LoadImportedSalesAsync();
@@ -11470,7 +11876,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             // not any more, so this is the only way its counters are reloaded.
             case "Intake & movements": RefreshMovements_Click(this, e); break;
             case "Master data": _ = LoadMasterAsync(); break;
-            case "Dashboard": LoadDashboard_Click(this, e); break;
+            // At startup it waits for LoadPartiesAsync; ReloadAfterStartupAsync loads it then.
+            case "Dashboard": if (_startup is { IsCompleted: true }) LoadDashboard_Click(this, e); break;
             case "Audit": LoadAudit_Click(this, e); break;
             case "Users": LoadUsers_Click(this, e); break;
             case "Settings": LoadSettings_Click(this, e); break;

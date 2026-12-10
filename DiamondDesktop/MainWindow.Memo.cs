@@ -14,13 +14,20 @@ public partial class MainWindow
 {
     private List<MemoRow> _memoRows = [];
     private List<MemoEntry> _memos = [];
+    private List<MemoEntry> _deletedMemos = [];
     private Dictionary<(long, long), VStockPosition> _memoStock = [];
     private readonly HashSet<string> _memoOpen = [];
 
     /// Reads the memos on this PC and the Stock page's figures for their buckets.
     private async Task LoadMemosAsync()
     {
-        _memos = await Read(MemoStore.LoadAsync) ?? [];
+        var all = await Read(MemoStore.LoadAsync) ?? [];
+        _memos = all.Where(m => !m.IsDeleted).ToList();
+        _deletedMemos = all.Where(m => m.IsDeleted).OrderByDescending(m => m.DeletedAt).ThenByDescending(m => m.No).ToList();
+        // One row per deleted LINE, so a memo of several lines shows each of them.
+        var deletedRows = _deletedMemos.SelectMany(m => m.Lines.Select(l => new MemoRow { Memo = m, Item = l })).ToList();
+        DeletedMemoGrid.ItemsSource = deletedRows;
+        DeletedMemoCount.Text = deletedRows.Count.ToString();
         List<VStockPosition>? stock = _memos.Count == 0 ? [] : await Read(Repo.StockAsync);
         _memoStock = (stock ?? []).ToDictionary(s => (s.GradeId, s.SizeId));
         ShowMemoRows();
@@ -79,7 +86,7 @@ public partial class MainWindow
     {
         if ((sender as FrameworkElement)?.Tag is not MemoRow row) return;
         var memo = await Read(() => MemoStore.FindAsync(row.Memo.ClientRef));
-        if (memo is null) { Refuse($"{row.MemoNo} could not be read — it may have been deleted. Press Refresh."); await LoadMemosAsync(); return; }
+        if (memo is not { IsDeleted: false }) { Refuse($"{row.MemoNo} could not be read — it may have been deleted. Press Refresh."); await LoadMemosAsync(); return; }
 
         var dialog = new MemoDialog(_invoice.Buyers, _invoice.Brokers, memo, mode: MemoMode.Edit,
                                     onlyLines: row.Lines.Select(l => l.LineKey).ToList()) { Owner = this };
@@ -110,6 +117,7 @@ public partial class MainWindow
             return;
 
         int done = 0;
+        var released = new List<MemoItem>();
         foreach (var l in lines)
         {
             if (await Repo.ReleaseLineAsync(row.Memo.ClientRef, l.LineKey) is { } refused)
@@ -119,12 +127,26 @@ public partial class MainWindow
                                   done == 0 ? "Nothing was changed. Try again." : $"{done} of {lines.Count} line(s) were deleted before this. Try again for the rest.");
                 break;
             }
-            try { await MemoStore.RemoveLineAsync(row.Memo.ClientRef, l.LineKey); done++; }
-            catch (Exception ex)
+            released.Add(l);
+            done++;
+        }
+        try
+        {
+            // The whole memo, every line's carats back: kept as a deleted memo (Dec 2026), listed
+            // under Deleted memos. Anything less takes off just the lines that went back.
+            if (wholeMemo && done == lines.Count)
             {
-                Refuse($"The carats went back to stock, but the memo could not be updated — {ex.Message}");
-                break;
+                // Anything still held under this memo (a line another PC added since) goes back too.
+                if ((await Repo.ReleaseEntryAsync(row.Memo.ClientRef)).Failure is { } left)
+                    throw new InvalidOperationException(left);
+                await MemoStore.MarkDeletedAsync(row.Memo, Db.CurrentUser?.FullName);
             }
+            else
+                foreach (var l in released) await MemoStore.RemoveLineAsync(row.Memo.ClientRef, l.LineKey);
+        }
+        catch (Exception ex)
+        {
+            Refuse($"The carats went back to stock, but the memo could not be updated — {ex.Message}");
         }
         if (done > 0)
             Say($"{done} line(s) · {lines.Take(done).Sum(l => l.WeightCt):N4} ct returned to stock from {row.MemoNo}", ok: true);
@@ -132,5 +154,5 @@ public partial class MainWindow
     }
 
     private void ExportMemo_Click(object sender, RoutedEventArgs e) =>
-        Say(Reports.ExportGrid(MemoGrid, "memos") ?? "", ok: true);
+        Say((DeletedMemosTab.IsSelected ? Reports.ExportGrid(DeletedMemoGrid, "deleted-memos") : Reports.ExportGrid(MemoGrid, "memos")) ?? "", ok: true);
 }

@@ -54,9 +54,14 @@ public sealed record MemoHead(
 
 public sealed record MemoEntry(
     Guid ClientRef, int No, DateTime Date, long BuyerId, string BuyerName,
-    long? BrokerId, string? BrokerName, List<MemoItem> Lines, MemoPrint? Adjusted = null)
+    long? BrokerId, string? BrokerName, List<MemoItem> Lines, MemoPrint? Adjusted = null,
+    DateTime? DeletedAt = null, string? DeletedBy = null)
 {
     public string MemoNo => $"MEMO-{No:0000}";
+
+    /// Deleted on Memo entry (Dec 2026): kept, with the lines it had, for the Deleted memos tab.
+    /// Its carats were given back to stock when it was deleted, as before.
+    public bool IsDeleted => DeletedAt is not null;
 }
 
 /// One memo in public.memo (0065): the memo record, as JSON, under its own id and number.
@@ -166,6 +171,16 @@ public static class MemoStore
                             ct, ct == 0 ? 0 : Math.Round(gross / ct, 2), ex, Join(items.Select(l => l.Remark), "; "));
     }
 
+    /// <summary>
+    /// The memo as deleted (Dec 2026): kept with every line it had, stamped with when and by whom,
+    /// so it is listed under Deleted memos. Called once all its carats are back in stock.
+    /// </summary>
+    public static async Task MarkDeletedAsync(MemoEntry memo, string? by)
+    {
+        var saved = await FindAsync(memo.ClientRef) ?? memo;
+        await SaveAsync(saved with { DeletedAt = DateTime.Now, DeletedBy = by });
+    }
+
     /// Takes one line off its memo; the memo goes when its last line does.
     public static async Task RemoveLineAsync(Guid clientRef, Guid lineKey)
     {
@@ -175,6 +190,33 @@ public static class MemoStore
             await Db.Client.From<MemoRecord>().Filter("client_ref", Operator.Equals, clientRef.ToString()).Delete();
         else
             await SaveAsync(m with { Lines = left, Adjusted = null });
+    }
+
+    /// <summary>
+    /// Memo Stock per (grade, size): the carats memos hold out of On hand (Dec 2026). Summed from
+    /// the HOLDS themselves, not from the memos' text, so it is exactly what left On hand. A sales
+    /// entry's holds are not memo stock and are left out.
+    /// </summary>
+    public static Dictionary<(long Grade, long Size), decimal> HeldByMemos(
+        IEnumerable<StockReservation> holds, IEnumerable<MemoEntry> memos)
+    {
+        var refs = memos.Select(m => m.ClientRef).ToHashSet();
+        return holds.Where(h => refs.Contains(h.ClientRef))
+                    .GroupBy(h => (h.GradeId, h.SizeId))
+                    .ToDictionary(g => g.Key, g => g.Sum(h => h.WeightCt));
+    }
+
+    /// <summary>
+    /// The order an edited memo's holds are changed in: lines that give carats back, then lines that
+    /// moved to another grade or size, then lines that take more. So carats moved from one line to
+    /// another are free by the time the second line asks for them.
+    /// </summary>
+    public static List<MemoItem> HoldOrder(IReadOnlyList<MemoItem> before, IReadOnlyList<MemoItem> after)
+    {
+        var was = before.ToDictionary(l => l.LineKey);
+        return after.OrderBy(l => !was.TryGetValue(l.LineKey, out var o) ? 2
+                                : (o.GradeId, o.SizeId) != (l.GradeId, l.SizeId) ? 1
+                                : l.WeightCt <= o.WeightCt ? 0 : 2).ToList();
     }
 
     /// The print as first offered: the memo itself, nothing adjusted yet.
@@ -341,6 +383,8 @@ public sealed class MemoRow
 
     public string MemoNo => Memo.MemoNo;
     public DateTime Date => Memo.Date;
+    public DateTime? DeletedAt => Memo.DeletedAt;
+    public string DeletedBy => Memo.DeletedBy ?? "";
     public string BuyerName => Memo.BuyerName;
     public string BrokerName => Memo.BrokerName ?? "No broker";
     // A memo's own row shows Size, Grade and Remark only when it has one line (Dec 2026); with
