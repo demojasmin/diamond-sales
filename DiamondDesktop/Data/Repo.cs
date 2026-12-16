@@ -202,6 +202,13 @@ public static class Repo
             .Filter(SizeCodeColumn, Operator.Equals, sizeCode)
             .Order("movement_date", Ordering.Descending).Order(MovementIdColumn, Ordering.Descending));
 
+    /// Every INTAKE (stock imports and Rough intake) and every ADJUST, for the On paper stock tile.
+    /// The tile keeps only the increases; OnPaper decides which.
+    public static async Task<List<VStockMovement>> AddedStockAsync() =>
+        await AllPagesAsync(() => Db.Client.From<VStockMovement>()
+            .Filter("movement_type", Operator.In, new List<object> { Movement.INTAKE, Movement.ADJUST })
+            .Order(MovementIdColumn, Ordering.Ascending));
+
     /// Every held line, sales entries and memos alike. What v_stock_position adds up as reserved_ct.
     public static async Task<List<StockReservation>> ReservationsAsync() =>
         await AllPagesAsync(() => Db.Client.From<StockReservation>()
