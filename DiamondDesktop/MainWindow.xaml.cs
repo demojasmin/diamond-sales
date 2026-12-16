@@ -8409,6 +8409,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
 
     /// Memo Stock per (grade, size), from the memos' own holds; null when it could not be read.
     private Dictionary<(long Grade, long Size), decimal>? _memoHeld;
+    /// INTAKE and ADJUST movements for On paper stock; null when they could not be read.
+    private List<VStockMovement>? _addedStock;
 
     /// <summary>
     /// The sieve columns the last imported stock sheet CARRIED, which is not the same thing as
@@ -8759,6 +8761,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         // The carats out on memo: they are out of On hand, and still part of Total stock.
         _memoHeld = await Read(async () =>
             MemoStore.HeldByMemos(await Repo.ReservationsAsync(), await MemoStore.LoadAsync()));
+        _addedStock = await Read(Repo.AddedStockAsync);
 
         // The size tick-boxes are built once, from the catalogue, so a size added to the Size
         // Master appears here without this report knowing about it in advance.
@@ -9146,9 +9149,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             ReportChip.Text = "Nothing to show";
             // Zeroed, not left as they were. A band still reading 145 ct over an empty sheet is a
             // figure describing a set that is no longer on screen, which is worse than a dash.
-            ReportTotalStock.Text = ReportSales.Text = ReportMemo.Text = ReportOnHand.Text = "0.00 ct";
-            ReportTotalStockAvg.Text = ReportSalesAvg.Text = ReportMemoAvg.Text = ReportOnHandAvg.Text = "—";
-            ReportTotalStockValue.Text = ReportSalesValue.Text = ReportMemoValue.Text = ReportOnHandValue.Text = "—";
+            ReportSales.Text = ReportMemo.Text = ReportOnHand.Text = ReportOnPaper.Text = "0.00 ct";
+            ReportSalesAvg.Text = ReportMemoAvg.Text = ReportOnHandAvg.Text = ReportOnPaperAvg.Text = "—";
+            ReportSalesValue.Text = ReportMemoValue.Text = ReportOnHandValue.Text = ReportOnPaperValue.Text = "—";
             ReportSalesNote.Text = "Nothing sold from these buckets";
             ReportBandScope.Text = "";
             return;
@@ -9879,19 +9882,23 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         ReportSalesAvg.Text = Avg(soldValue, pricedCt);
         if (_memoHeld is null)
         {
-            // Not read: a dash, not a Total that is short by whatever is out on memo.
+            // Not read: a dash, not a figure that is short by whatever is out on memo.
             ReportMemo.Text = ReportMemoValue.Text = ReportMemoAvg.Text = "—";
-            ReportTotalStock.Text = ReportTotalStockValue.Text = ReportTotalStockAvg.Text = "—";
         }
         else
         {
-            decimal totalValue = handValue + memoValue + soldValue;
             ReportMemo.Text = $"{memoCt:N2} ct";
             ReportMemoValue.Text = Money.Exact(Math.Round(memoValue, 2));
             ReportMemoAvg.Text = Avg(memoValue, memoCt);
-            ReportTotalStock.Text = $"{handCt + memoCt + soldCt:N2} ct";
-            ReportTotalStockValue.Text = Money.Exact(Math.Round(totalValue, 2));
-            ReportTotalStockAvg.Text = Avg(totalValue, handCt + memoCt + pricedCt);
+        }
+        if (_addedStock is null)
+            ReportOnPaper.Text = ReportOnPaperValue.Text = ReportOnPaperAvg.Text = "—";
+        else
+        {
+            var (paperCt, paperValue) = OnPaper(_addedStock, onSheet, shownSizes, rate);
+            ReportOnPaper.Text = $"{paperCt:N2} ct";
+            ReportOnPaperValue.Text = Money.Exact(Math.Round(paperValue, 2));
+            ReportOnPaperAvg.Text = Avg(paperValue, paperCt);
         }
         ReportSalesNote.Text = soldCt == 0m ? "Nothing sold from these buckets"
                                             : "Carats sold to date";
@@ -9900,6 +9907,27 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         ReportChip.Text = $"{grandWeight:N2} ct";
         ReportSubtitle.Text = $"{grades.Count} grade(s) × {sizes.Count} size(s) · "
                             + $"{string.Join(", ", sizes.Select(SizeLabel))} · as at {DateTime.Now:dd MMM yyyy}";
+    }
+
+    /// On paper stock: every carat put in -- each INTAKE (stock imports and Rough intake) and each
+    /// manual increase -- with nothing taken off. Sales, memos, rejections, decreases, conversions and
+    /// a cancelled sale's stock coming back are not counted, so a conversion is never counted twice.
+    /// Valued at the price each carat came in at (the import's sheet rate, the intake or adjustment
+    /// rate), NOT the bucket's average cost today: conversions move that average, and On paper must
+    /// not change when nothing has been added. The bucket cost is only a fallback for an unpriced row.
+    /// PURE.
+    public static (decimal Ct, decimal Value) OnPaper(IEnumerable<VStockMovement> movements,
+        ISet<string> grades, ISet<string> sizes, Func<string, string, decimal> rate)
+    {
+        decimal ct = 0m, value = 0m;
+        foreach (var m in movements)
+        {
+            bool added = m.MovementType == Movement.INTAKE
+                         || (m.MovementType == Movement.ADJUST && m.RefType == "manual" && m.WeightCt > 0m);
+            if (!added || !grades.Contains(m.GradeCode) || !sizes.Contains(m.SizeCode)) continue;
+            ct += m.WeightCt; value += m.WeightCt * (m.PricePerCt ?? rate(m.GradeCode, m.SizeCode));
+        }
+        return (ct, value);
     }
 
     /// On hand (available) and Memo stock over these buckets, in carats and at cost. PURE.

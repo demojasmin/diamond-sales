@@ -4727,156 +4727,6 @@
 
           <!-- ── The sheet ────────────────────────────────────────── -->
           <!-- Vertical only. The sheet does its own horizontal scrolling, one level in. -->
-          <!-- Total Stock = Sales + On Hand + Memo Stock, above the sheet they describe.
-               The arithmetic holds by construction: Total is the other three added up, so the row cannot
-               disagree with itself whatever the sieve boxes and grade filters are set to.
-
-               Rejections are deliberately NOT in this split. A rejection is carats that left as
-               rejected rather than sold; folding them into Sales would say a parcel was sold when
-               it was thrown back, and adding them to Total would break the identity. The Stock page
-               carries the rejection figure. -->
-          <!-- Four equal tiles, Total = Sales + On hand + Memo (Dec 2026): each total large, its average
-               on its own labelled line, tinted as before (neutral, amber, green). -->
-          <Border x:Name="ReportKpis" DockPanel.Dock="Top" Style="{StaticResource DashCard}" Margin="0,0,0,12"
-                  Padding="18,10">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-
-              <Border Grid.Column="0" CornerRadius="10" Padding="16,8" BorderThickness="1"
-                      Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}"
-                      ToolTip="Everything these grades and sieves held before their sales came out of them: what is on hand now, what is out on memo, and every carat sold out of them to date.">
-                <StackPanel>
-                  <DockPanel>
-                    <TextBlock Text="TOTAL STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
-                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
-                      <TextBlock x:Name="ReportTotalStock" Style="{StaticResource KpiValue}" Margin="0" Text="—"/>
-                    </Viewbox>
-                  </DockPanel>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Margin="0,5,0,4"/>
-                  <DockPanel>
-                    <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportTotalStockValue" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right"/>
-                  </DockPanel>
-                  <DockPanel Margin="0,1,0,0">
-                    <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportTotalStockAvg" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right"/>
-                  </DockPanel>
-                  <DockPanel Margin="0,2,0,0">
-                    <TextBlock x:Name="ReportTotalStockNote" Style="{StaticResource KpiCaption}" Margin="0" Text="Sales + On hand + Memo"/>
-                    <TextBlock x:Name="ReportBandScope" Style="{StaticResource KpiCaption}" Margin="8,0,0,0"
-                               TextAlignment="Right" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                  </DockPanel>
-                </StackPanel>
-              </Border>
-              <Border Grid.Column="1" Width="30" Height="30" CornerRadius="15" Margin="12,0"
-                      VerticalAlignment="Center" BorderThickness="1"
-                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                <TextBlock Text="=" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
-              </Border>
-              <Border Grid.Column="2" CornerRadius="10" Padding="16,8" BorderThickness="1"
-                      Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBorderBrush}"
-                      ToolTip="Every confirmed sale, as the Sales report shows it for All time: Selection carats, final Amount (after Less 1, Less 2 and broker) and Avg rate = Amount / Selection. Rejections are counted separately, on the Stock page.">
-                <StackPanel>
-                  <DockPanel>
-                    <TextBlock Text="SALES" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
-                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
-                      <TextBlock x:Name="ReportSales" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource WarningBrush}"/>
-                    </Viewbox>
-                  </DockPanel>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WarningBorderBrush}" Margin="0,5,0,4"/>
-                  <DockPanel>
-                    <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportSalesValue" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource WarningBrush}"/>
-                  </DockPanel>
-                  <DockPanel Margin="0,1,0,0">
-                    <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportSalesAvg" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource WarningBrush}"/>
-                  </DockPanel>
-                  <TextBlock x:Name="ReportSalesNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats sold to date"/>
-                </StackPanel>
-              </Border>
-              <Border Grid.Column="3" Width="30" Height="30" CornerRadius="15" Margin="12,0"
-                      VerticalAlignment="Center" BorderThickness="1"
-                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                <TextBlock Text="+" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
-              </Border>
-              <Border Grid.Column="4" CornerRadius="10" Padding="16,8" BorderThickness="1"
-                      Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}"
-                      ToolTip="Free to sell right now: the same figure the sheet below totals.">
-                <StackPanel>
-                  <DockPanel>
-                    <TextBlock Text="ON HAND STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
-                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
-                      <TextBlock x:Name="ReportOnHand" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource SuccessBrush}"/>
-                    </Viewbox>
-                  </DockPanel>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SuccessBorderBrush}" Margin="0,5,0,4"/>
-                  <DockPanel>
-                    <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportOnHandValue" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource SuccessBrush}"/>
-                  </DockPanel>
-                  <DockPanel Margin="0,1,0,0">
-                    <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportOnHandAvg" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource SuccessBrush}"/>
-                  </DockPanel>
-                  <TextBlock x:Name="ReportOnHandNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats on hand"/>
-                </StackPanel>
-              </Border>
-              <Border Grid.Column="5" Width="30" Height="30" CornerRadius="15" Margin="12,0"
-                      VerticalAlignment="Center" BorderThickness="1"
-                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                <TextBlock Text="+" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Margin="0,-2,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
-              </Border>
-              <Border Grid.Column="6" CornerRadius="10" Padding="16,8" BorderThickness="1"
-                      Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
-                      ToolTip="Carats out on memo, at cost. Making a memo moves its carats here from On hand; deleting the memo moves them back. Total stock does not change.">
-                <StackPanel>
-                  <DockPanel>
-                    <TextBlock Text="MEMO STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
-                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
-                      <TextBlock x:Name="ReportMemo" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource AccentBrush}"/>
-                    </Viewbox>
-                  </DockPanel>
-                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AccentBrush}" Margin="0,5,0,4"/>
-                  <DockPanel>
-                    <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportMemoValue" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}"/>
-                  </DockPanel>
-                  <DockPanel Margin="0,1,0,0">
-                    <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock x:Name="ReportMemoAvg" Text="—" FontSize="15" FontWeight="SemiBold"
-                               HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}"/>
-                  </DockPanel>
-                  <TextBlock x:Name="ReportMemoNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats out on memo"/>
-                </StackPanel>
-              </Border>
-
-            </Grid>
-          </Border>
 
           <Grid>
           <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto"
@@ -5060,6 +4910,140 @@
               <TextBlock x:Name="ReportEmpty" Style="{StaticResource EmptyHint}"
                          Visibility="Collapsed" Margin="0,24,0,0"
                          Text="No stock in the selected sizes.&#10;Tick more sizes, or import the stock workbook."/>
+
+              <!-- The four tiles sit BELOW the sheet (Dec 2026, on request), inside the same scroller, so
+                   they are reached by scrolling down past the report. Total Stock is every carat
+                   imported or added at its entry cost; Sales, On hand and Memo as before. -->
+              <Border x:Name="ReportKpis" Style="{StaticResource DashCard}" Margin="0,16,0,0"
+                      Padding="18,10">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                  <!-- TOTAL STOCK (Dec 2026; was "On paper stock"): every carat ever put in: imports, Rough intake and
+                       manual increases, with nothing taken off. The old Sales + On hand + Memo tile was removed. -->
+                  <Border Grid.Column="0" CornerRadius="10" Margin="0,0,12,0" Padding="16,8" BorderThickness="1"
+                          Background="{DynamicResource ConversionSoftBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                          ToolTip="Every carat put into these grades and sieves: stock imports, Rough intake and manual increases. Nothing is taken off: sales, memos, rejections and decreases do not lower it, and conversions are not counted again. Valued at the price each parcel came in at.">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock Text="TOTAL STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                          <TextBlock x:Name="ReportOnPaper" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource ConversionBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Margin="0,5,0,4"/>
+                      <DockPanel>
+                        <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportOnPaperValue" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ConversionBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <DockPanel Margin="0,1,0,0">
+                        <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportOnPaperAvg" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ConversionBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <DockPanel Margin="0,2,0,0">
+                        <TextBlock Style="{StaticResource KpiCaption}" Margin="0" Text="Imported + added, nothing deducted"/>
+                        <TextBlock x:Name="ReportBandScope" Style="{StaticResource KpiCaption}" Margin="8,0,0,0"
+                                   TextAlignment="Right" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="1" CornerRadius="10" Margin="0,0,12,0" Padding="16,8" BorderThickness="1"
+                          Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBorderBrush}"
+                          ToolTip="Every confirmed sale, as the Sales report shows it for All time: Selection carats, final Amount (after Less 1, Less 2 and broker) and Avg rate = Amount / Selection. Rejections are counted separately, on the Stock page.">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock Text="SALES" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                          <TextBlock x:Name="ReportSales" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource WarningBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WarningBorderBrush}" Margin="0,5,0,4"/>
+                      <DockPanel>
+                        <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportSalesValue" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <DockPanel Margin="0,1,0,0">
+                        <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportSalesAvg" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <TextBlock x:Name="ReportSalesNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats sold to date"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" CornerRadius="10" Margin="0,0,12,0" Padding="16,8" BorderThickness="1"
+                          Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}"
+                          ToolTip="Free to sell right now: the same figure the sheet below totals.">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock Text="ON HAND STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                          <TextBlock x:Name="ReportOnHand" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource SuccessBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SuccessBorderBrush}" Margin="0,5,0,4"/>
+                      <DockPanel>
+                        <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportOnHandValue" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <DockPanel Margin="0,1,0,0">
+                        <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportOnHandAvg" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <TextBlock x:Name="ReportOnHandNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats on hand"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="3" CornerRadius="10" Padding="16,8" BorderThickness="1"
+                          Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                          ToolTip="Carats out on memo, at cost. Making a memo moves its carats here from On hand; deleting the memo moves them back. Total stock does not change.">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock Text="MEMO STOCK" Style="{StaticResource KpiLabel}" VerticalAlignment="Center"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                          <TextBlock x:Name="ReportMemo" Style="{StaticResource KpiValue}" Margin="0" Text="—" Foreground="{DynamicResource AccentBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AccentBrush}" Margin="0,5,0,4"/>
+                      <DockPanel>
+                        <TextBlock Text="Total value" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportMemoValue" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <DockPanel Margin="0,1,0,0">
+                        <TextBlock Text="Avg rate" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="6,0,0,0">
+                          <TextBlock x:Name="ReportMemoAvg" Text="—" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        </Viewbox>
+                      </DockPanel>
+                      <TextBlock x:Name="ReportMemoNote" Style="{StaticResource KpiCaption}" Margin="0,2,0,0" Text="Carats out on memo"/>
+                    </StackPanel>
+                  </Border>
+
+                </Grid>
+              </Border>
             </StackPanel>
           </ScrollViewer>
           <!-- Shown only in full screen, over the sheet's top-right corner. -->

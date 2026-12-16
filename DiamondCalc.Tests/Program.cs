@@ -2796,6 +2796,25 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     tInv.Join();
 }
 
+// ── On paper stock: everything put in, nothing taken off (Dec 2026) ──
+{
+    DiamondDesktop.Data.VStockMovement M(string type, string? refType, decimal ct, string size = "S1", decimal? price = null) =>
+        new() { MovementType = type, RefType = refType, WeightCt = ct, GradeCode = "G", SizeCode = size, PricePerCt = price };
+    var moves = new[]
+    {
+        M("INTAKE", "stock_import", 10m, price: 80m), M("INTAKE", null, 2m), M("ADJUST", "manual", 0.5m),
+        M("ADJUST", "manual", -1m), M("ADJUST", "cancel", 3m), M("SALE", "sales_line", 4m),
+        M("REJECTION", "sales_line", 1m), M("CONVERT_IN", "conversion", 5m), M("CONVERT_OUT", "conversion", 5m),
+        M("INTAKE", "stock_import", 7m, "S2"),
+    };
+    var g = new HashSet<string> { "G" };
+    var paper = DiamondDesktop.MainWindow.OnPaper(moves, g, new HashSet<string> { "S1" }, (_, _) => 100m);
+    Check("ON PAPER - imports, intake and manual increases only; nothing deducted", paper == (12.5m, 1050m), paper.ToString());
+    Check("ON PAPER - valued at the price each carat came in at, the bucket cost only when unpriced", paper.Value == 10m * 80m + 2.5m * 100m);
+    paper = DiamondDesktop.MainWindow.OnPaper(moves, g, new HashSet<string> { "S1", "S2" }, (_, _) => 100m);
+    Check("ON PAPER - follows the sieves shown", paper.Ct == 19.5m, paper.ToString());
+}
+
 // ── Conversion picks the size before the grade (Dec 2026) ──
 {
     var tKeep = new Thread(() =>
