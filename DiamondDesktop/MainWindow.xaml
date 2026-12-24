@@ -5541,6 +5541,35 @@
                page: as an application-level implicit style it would replace every scrollbar in
                the app, including the ones inside DataGrids. -->
           <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}"/>
+
+          <!-- Rows grow when a grade name or alias list wraps, with 42 as the floor. AppRow
+               pins Height=42, which beats the grid's RowHeight, so it is released here. -->
+          <Style x:Key="MasterRow" TargetType="DataGridRow" BasedOn="{StaticResource AppRow}">
+            <Setter Property="Height" Value="Auto"/>
+            <Setter Property="MinHeight" Value="42"/>
+          </Style>
+          <!-- The same gap after every column: the app's cell, with more room on the right. Columns
+               are sized to their longest value, so this gap is what separates them. -->
+          <Style x:Key="MasterCell" TargetType="DataGridCell" BasedOn="{StaticResource AppCell}">
+            <Setter Property="Padding" Value="10,0,32,0"/>
+          </Style>
+
+          <!-- Row actions: Edit and Delete. The handlers work out which kind of record the row
+               holds. Double-click a row to view it. Hidden from users who are not a manager or
+               owner (ApplyMasterPermissions). -->
+          <DataTemplate x:Key="MasterActions">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Style="{StaticResource RowIconButton}" Click="MasterEdit_Click" Margin="0,0,6,0"
+                      ToolTip="Edit" AutomationProperties.Name="Edit" FocusVisualStyle="{x:Null}">
+                <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconEdit}"/>
+              </Button>
+              <Button Style="{StaticResource RowIconButton}" Click="MasterDelete_Click"
+                      Foreground="{DynamicResource DangerBrush}"
+                      ToolTip="Delete" AutomationProperties.Name="Delete" FocusVisualStyle="{x:Null}">
+                <Path Style="{StaticResource ActionIcon}" Width="13" Height="13" Data="{StaticResource IconRemove}"/>
+              </Button>
+            </StackPanel>
+          </DataTemplate>
         </TabItem.Resources>
         <!-- 16,14 like every other page. This one sat at 22,18, so its header and cards started
              six pixels further in than the page you switched from. -->
@@ -5573,7 +5602,7 @@
                   </Border>
                 </StackPanel>
                 <TextBlock Style="{StaticResource DashSubheading}"
-                           Text="Diamond grades, buyers, brokers and pricing configuration"/>
+                           Text="Grades, sieve sizes, buyers, brokers and prices: search, filter, add, edit and delete"/>
               </StackPanel>
 
               <!-- The catalogue changes from other screens too — an import creates buyers and
@@ -5581,261 +5610,206 @@
             </Grid>
           </Border>
 
-          <!-- ── Main · Grades 68% / sidebar 32%, stacking when narrow ──────── -->
-          <Grid Grid.Row="1" x:Name="MasterSplit" SizeChanged="MasterSplit_SizeChanged">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition x:Name="MainCol" Width="68*"/>
-              <ColumnDefinition x:Name="GapCol" Width="18"/>
-              <ColumnDefinition x:Name="SideCol" Width="32*"/>
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-              <RowDefinition Height="*"/>
-              <RowDefinition x:Name="StackGap" Height="0"/>
-              <RowDefinition x:Name="StackRow" Height="0"/>
-            </Grid.RowDefinitions>
+          <!-- ── One tab per kind of record ─────────────────────────────────
+               Each tab has its own search, its own filters, a Clear filters button, a count
+               and its own grid with View / Edit / Delete on every row. Add, Edit and Delete
+               open a popup; only a manager or owner sees them (ApplyMasterPermissions). -->
+          <Border Grid.Row="1" Grid.RowSpan="2" Style="{StaticResource CardContainer}">
+            <TabControl x:Name="MasterTabs" Style="{StaticResource SectionTabs}" Padding="0,8,0,0">
 
-            <Border x:Name="GradesCard" Grid.Column="0" Style="{StaticResource CardContainer}">
-              <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0" Orientation="Horizontal">
-                    <TextBlock Text="Grades" Style="{StaticResource CardTitle}"/>
-                    <Border Style="{StaticResource CountBadge}">
+              <!-- ═══ Grades ═══ -->
+              <TabItem Style="{StaticResource SectionTabItem}">
+                <TabItem.Header>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Grades" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource CountBadge}" Margin="8,0,0,0" Padding="7,1,7,2">
                       <TextBlock x:Name="GradeCount" Text="0" Style="{StaticResource CountBadgeText}"/>
                     </Border>
                   </StackPanel>
-                  <!-- Overlaid rather than templated: a Button inside the TextBox
-                       ControlTemplate cannot carry a Click handler. -->
-                  <StackPanel Grid.Column="2" Width="300" Margin="0,0,10,0">
-                   <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                   <Grid>
-                    <TextBox x:Name="GradeSearch" Style="{StaticResource SearchBar}"
-                           PreviewKeyDown="Search_KeyDown"
-                             Tag="Search by grade code, name or alias"
-                             TextChanged="GradeFilter_Changed"
-                             AutomationProperties.Name="Search grades"/>
-                    <!-- GhostButton, not a hand-rolled transparent Button: the default
-                         ButtonBase template still draws a 1px border and WPF adds a focus
-                         adorner on top, which is the box that appeared around the x. -->
-                    <!-- A drawn cross, not a text glyph: "&#215;" sits wherever the font's
-                         baseline puts it, which is why it kept landing low in the box. A Path is
-                         centred by geometry. -->
-                    <Button x:Name="GradeSearchClear" Click="ClearGradeSearch_Click"
-                            Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
-                            Focusable="False" Width="20" Height="20" Padding="0"
-                            VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
-                            Visibility="Collapsed" Cursor="Hand"
-                            ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
-                      <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
-                            Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
-                            StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Button>
-                   </Grid>
-                  </StackPanel>
-                  <StackPanel Grid.Column="3">
-                   <TextBlock Text="STATUS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
-                  <ComboBox x:Name="GradeStatusFilter" SelectedIndex="0"
-                            Style="{StaticResource FilterDropdown}"
-                            SelectionChanged="GradeStatus_Changed" PreviewMouseWheel="NoWheelChange"
-                            AutomationProperties.Name="Filter grades by status">
-                    <ComboBoxItem>All statuses</ComboBoxItem>
-                    <ComboBoxItem>Active</ComboBoxItem>
-                    <ComboBoxItem>Inactive</ComboBoxItem>
-                  </ComboBox>
-                  </StackPanel>
-                </Grid>
+                </TabItem.Header>
+                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=GradeGrid}">
+                  <!-- Laid out like the Dashboard filter bar: dropdowns, then the search box taking
+                       what is left, then Clear and Add. Same plain dropdowns and search box. -->
+                  <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*" MinWidth="150"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <TextBlock Text="STATUS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="GradeStatusFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter grades by status">
+                        <ComboBoxItem>All statuses</ComboBoxItem>
+                        <ComboBoxItem>Active</ComboBoxItem>
+                        <ComboBoxItem>Inactive</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                      <TextBlock Text="STOCK REPORT" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="GradeReportFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter grades by stock report">
+                        <ComboBoxItem>All grades</ComboBoxItem>
+                        <ComboBoxItem>On the report</ComboBoxItem>
+                        <ComboBoxItem>Off the report</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                      <TextBlock Text="ALIASES" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="GradeAliasFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter grades by aliases">
+                        <ComboBoxItem>Any</ComboBoxItem>
+                        <ComboBoxItem>With aliases</ComboBoxItem>
+                        <ComboBoxItem>No aliases</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                      <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <Grid>
+                        <TextBox x:Name="GradeSearch" Style="{StaticResource SearchBar}"
+                        Tag="Code, name or alias" TextChanged="MasterSearch_Changed"
+                        PreviewKeyDown="Search_KeyDown" AutomationProperties.Name="Search grades"/>
+                        <Button Click="MasterSearchClear_Click" Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                                Focusable="False" Width="20" Height="20" Padding="0"
+                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                Visibility="Collapsed" Cursor="Hand"
+                                ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                          <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                                Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                                StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="4" Content="Clear" Click="MasterClearFilters_Click" Style="{StaticResource DashButton}"
+                      VerticalAlignment="Bottom" FocusVisualStyle="{x:Null}"/>
+                    <Button Grid.Column="5" x:Name="AddGradeButton" Content="Add grade"
+                      Click="AddGrade_Click" Style="{StaticResource PrimaryAction}"
+                      VerticalAlignment="Bottom" Margin="8,0,2,0" FocusVisualStyle="{x:Null}"/>
+                  </Grid>
+                  <Grid>
+                    <DataGrid x:Name="GradeGrid" BorderThickness="0" IsReadOnly="True" SelectionMode="Single" CellStyle="{StaticResource MasterCell}" EnableRowVirtualization="False" EnableColumnVirtualization="False" HorizontalScrollBarVisibility="Auto"
+                              RowHeight="NaN" MinRowHeight="42" RowStyle="{StaticResource MasterRow}"
+                              MouseDoubleClick="MasterRow_DoubleClick" AutomationProperties.Name="Grades">
+                      <DataGrid.Columns>
+                        <DataGridTextColumn Header="CODE" Width="Auto" Binding="{Binding Code}"/>
+                        <DataGridTextColumn Header="ON THE SHEET" Width="Auto" Binding="{Binding ShortName}"/>
+                        <DataGridTextColumn Header="GRADE NAME" Width="Auto" Binding="{Binding DisplayName}"/>
+                        <DataGridTextColumn Header="ALIASES" Width="Auto" Binding="{Binding Aliases}"/>
+                        <DataGridTextColumn Header="ORDER" Width="Auto" Binding="{Binding SortOrder}"
+                                            ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                        <DataGridTemplateColumn Header="STATUS" Width="Auto" CellTemplate="{StaticResource StatusBadgeTemplate}"/>
+                        <DataGridTemplateColumn Header="ACTIONS" Width="Auto" CellTemplate="{StaticResource MasterActions}"/>
+                      </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
+                                Visibility="{Binding ItemsSource, ElementName=GradeGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
+                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No grades match"/>
+                      <TextBlock Style="{StaticResource EmptyStateBody}" Text="Change the search or press Clear filters to see the full catalogue."/>
+                    </StackPanel>
+                  </Grid>
+                </DockPanel>
+              </TabItem>
 
-                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource CardSubtitle}" Margin="2,10,0,0"
-                           Text="Aliases are the spellings a workbook may use for a grade, separated by ; — an import resolves through them. Double-click a cell to edit. Code, name and order are read-only: they are referenced by imported invoices."/>
-
-
-                <!-- SizeChanged, because the alias column draws a real input box and a table
-                     that ends mid-row therefore ends mid-BOX. Every other grid in the app shows
-                     plain text, where a clipped last row reads as "there is more below"; here it
-                     read as a broken field. GradeArea_SizeChanged caps the grid at a whole number
-                     of rows so the bottom edge always lands between them. -->
-                <Grid x:Name="GradeArea" SizeChanged="GradeArea_SizeChanged">
-                  <!-- WHOLE ROWS ONLY. The viewport is whatever the card has left over, and it is
-                       not a multiple of the 42px row — so WPF draws the next row into the leftover
-                       strip and cuts it wherever the strip ends. Every cell in ALIASES is a
-                       bordered box, so a cut row reads as an input field with no bottom border
-                       rather than as a row that is merely half on screen.
-                       SnapRows below trims the grid to a whole number of rows. See the handler. -->
-                  <!-- ClipToBounds, and it is the other half of SnapGradeRows.
-                       A virtualising DataGrid realises one row MORE than fits its viewport, and
-                       nothing in this chain clips: not the grid, not the area, not even the
-                       ScrollContentPresenter. Measured at 861px tall the grid ends at y=370 and
-                       the extra row's ALIASES box is laid out at y=375..407 — outside the grid,
-                       painted into the card, and cut by whatever edge it happens to meet. When
-                       that edge falls between the box's top and bottom you get a field with no
-                       bottom border, which is the bug.
-                       SnapGradeRows makes the grid a whole number of rows tall; this stops the
-                       row after them being drawn at all. Neither works without the other. -->
-                  <DataGrid x:Name="GradeGrid" BorderThickness="0" VerticalAlignment="Top"
-                            ClipToBounds="True" UseLayoutRounding="True"
-                            SizeChanged="GradeGrid_SizeChanged"
-                            RowHeight="NaN" MinRowHeight="42"
-                            AutomationProperties.Name="Grades">
-                    <DataGrid.RowStyle>
-                      <!-- AND THE ROW STYLE'S OWN HEIGHT RELEASED, which RowHeight="NaN" above does
-                           NOT do on its own. AppRow sets Height="42" as a hard value, and a Height
-                           on the row wins over the grid's RowHeight however that is set. Released
-                           here and replaced with a floor, so a grade whose aliases wrap onto a
-                           second line can actually draw the second line while every short row
-                           stays exactly 42 as before.
-
-                           Worth knowing: AuditGrid sets RowHeight="NaN" for the same purpose and
-                           does not override this style, so its wrapped WHAT column is still being
-                           held to one line. Left alone here, since this change is about Master
-                           data, but it is the same one-line fix. -->
-                      <Style TargetType="DataGridRow" BasedOn="{StaticResource AppRow}">
-                        <Setter Property="Height" Value="Auto"/>
-                        <Setter Property="MinHeight" Value="42"/>
-                      </Style>
-                    </DataGrid.RowStyle>
-                    <DataGrid.Columns>
-                      <!-- A FLOOR UNDER EVERY COLUMN, or the header is the first thing lost. This grid
-                           shares the page with the buyers sidebar, so its columns are squeezed long
-                           before the window is small: measured at 1420px, GRADE NAME had asked for
-                           150 and been given 108. Squeezed past its own heading the text ellipsises
-                           and "ON THE SHEET" reads "ON THE S...", "ORDER" reads "OR...". Each
-                           MinWidth below is the measured width of that heading plus its padding, so
-                           a column can still give ground but never so much that it stops saying what
-                           it holds. Past the floors the grid scrolls, which is the honest way to run
-                           out of room.
-
-                           MEASURED WITH THE SORT MARK, which is what the first attempt at these
-                           numbers missed. A header is not just its text: the two sort triangles sit
-                           in their own column beside the content and take about 15px whether or not
-                           the column is currently sorted. Counting only the text and the padding put
-                           ON THE SHEET at 104 when it needs 113, so it went on ellipsising at its
-                           own declared width of 110 with nothing squeezing it at all. Each Width and
-                           MinWidth below comes from measuring the whole header with no width
-                           imposed on it. -->
-                      <DataGridTextColumn Header="CODE" Binding="{Binding Code}" Width="110" MinWidth="70" IsReadOnly="True">
-                        <DataGridTextColumn.ElementStyle>
-                          <!-- Wraps, as GRADE NAME does. "Unknown Grade" is the longest code the
-                               catalogue can hold and it was being cut to "Unknown G" on a page
-                               this grid shares with the buyers sidebar. -->
-                          <Style TargetType="TextBlock">
-                            <Setter Property="TextWrapping" Value="Wrap"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="ToolTip" Value="{Binding Code}"/>
-                          </Style>
-                        </DataGridTextColumn.ElementStyle>
-                      </DataGridTextColumn>
-                      <!-- The mark the printed sheet uses, which is what every picker in the app now
-                           shows. Listed beside the other two names rather than replacing either:
-                           this grid is the catalogue itself, and it is the one place all three
-                           spellings of a grade should be visible at once. -->
-                      <DataGridTextColumn Header="ON THE SHEET" Binding="{Binding ShortName}" Width="122" MinWidth="118" IsReadOnly="True">
-                        <DataGridTextColumn.ElementStyle>
-                          <Style TargetType="TextBlock">
-                            <Setter Property="TextWrapping" Value="Wrap"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="ToolTip" Value="{Binding ShortName}"/>
-                          </Style>
-                        </DataGridTextColumn.ElementStyle>
-                      </DataGridTextColumn>
-                      <DataGridTextColumn Header="GRADE NAME" Binding="{Binding DisplayName}" Width="150" MinWidth="112" IsReadOnly="True">
-                        <DataGridTextColumn.ElementStyle>
-                          <!-- WRAPS. "No. 1 Bottom Black" is wider than any width this column can be
-                               given on a page it shares with the buyers sidebar, and cut to
-                               "No. 1 Bottom Blacl" it reads as a different grade. The row grows to
-                               fit instead, the same trade Remark makes on Sales entry. -->
-                          <Style TargetType="TextBlock">
-                            <Setter Property="TextWrapping" Value="Wrap"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="ToolTip" Value="{Binding DisplayName}"/>
-                          </Style>
-                        </DataGridTextColumn.ElementStyle>
-                      </DataGridTextColumn>
-                      <!-- The one editable column here, and the only one with a floor under it.
-                           Every other column is a fixed width, so the star column is the single
-                           one that gives when the grid is narrow — and with nothing to stop it, it
-                           gave all of it: rendered at 721px the field measured EIGHT pixels wide,
-                           a sliver between GRADE NAME and ORDER with the aliases invisible inside
-                           it. A field that can be squeezed to nothing is not a field.
-                           "1BB;1 BB;NO1BB;NO 1BB" needs about 220. Past the floor the grid scrolls,
-                           which is the right way to run out of room.
-
-                           CellStyle, not ElementStyle: the frame changes, the binding and the
-                           stored value do not. -->
-                      <!-- THE SAME FIELD THE REMARK COLUMN IS, and for the same reason. It was a
-                           text column you had to DOUBLE-CLICK to open, dressed with a cell template
-                           that drew a box so it would look like a field before it was one. Two
-                           states for one control: a box that is not a box until you find out it is.
-                           Remark on Sales entry is simply a TextBox in the cell, always live, with
-                           grey placeholder text when it is empty, and this is now the same thing.
-
-                           It also settles the missing bottom border for good: that bug existed
-                           because the DOUBLE-CLICK cell drew a bordered box of its own whose lower
-                           edge fell wherever the grid's viewport was cut. A CellTextBox sits inside
-                           the row like Remark's does and has no edge of its own to lose.
-
-                           Mode=OneWay on purpose. The handler is what writes, after the confirm
-                           that guards clearing every alias. A two-way binding would have put the
-                           new value on the model before anyone was asked. -->
-                      <DataGridTemplateColumn Header="ALIASES" Width="*" MinWidth="240">
-                        <DataGridTemplateColumn.CellTemplate>
-                          <DataTemplate>
-                            <Grid>
-                              <!-- WRAPS, and the row grows with it, which is the rest of
-                                   "the same field Remark is". A single-line box can only show one
-                                   column's worth of an alias list: "GHOST;GH-VVS;GHVVS;GH VS;GH1"
-                                   was cut at whichever end the caret was not, and neither end is
-                                   the value. AcceptsReturn stays False, because a newline is not a
-                                   separator here; the semicolon is. -->
-                              <TextBox x:Name="AliasBox"
-                                       Text="{Binding Aliases, Mode=OneWay}"
-                                       Style="{StaticResource CellTextBox}"
-                                       TextWrapping="Wrap" AcceptsReturn="False"
-                                       Height="Auto" MinHeight="28" VerticalContentAlignment="Center"
-                                       LostFocus="GradeAliasBox_LostFocus"
-                                       ToolTip="Separate spellings with a semicolon."
-                                       AutomationProperties.Name="Aliases"
-                                       AutomationProperties.HelpText="Spellings a workbook may use for this grade"/>
-                              <!-- KEYED ON THE BOX, NOT ON THE MODEL, and that follows from the
-                                   OneWay binding above. grade.Aliases does not change while
-                                   somebody types, and that is the whole point of OneWay: the
-                                   confirm before clearing has an old value to compare
-                                   against. So a placeholder watching the model stayed on screen underneath
-                                   whatever was being typed, and the two read as one smeared word.
-                                   Text is the honest question: is anything drawn in this box? -->
-                              <TextBlock Text="aliases" Style="{StaticResource CellPlaceholder}"
-                                         Visibility="{Binding Text, ElementName=AliasBox, Converter={StaticResource Empty}}"/>
-                            </Grid>
-                          </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                      </DataGridTemplateColumn>
-                      <DataGridTextColumn Header="ORDER" Binding="{Binding SortOrder}" Width="82" MinWidth="78" IsReadOnly="True"
-                                          ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                      <DataGridTemplateColumn Header="STATUS" Width="100" MinWidth="66" IsReadOnly="True"
-                                              CellTemplate="{StaticResource StatusBadgeTemplate}"/>
-                    </DataGrid.Columns>
-                  </DataGrid>
-                  <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
-                              Visibility="{Binding ItemsSource, ElementName=GradeGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
-                    <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No grades match"/>
-                    <TextBlock Style="{StaticResource EmptyStateBody}"
-                               Text="Clear the search box or change the status filter to see the full catalogue."/>
-                  </StackPanel>
-                </Grid>
-              </DockPanel>
-            </Border>
-
-            <!-- ── Sidebar · one card, two tabs ────────────────────────────────
-                 Two stacked cards each got half the height and both started
-                 scrolling after two rows. Tabs give the visible list all of it. -->
-            <Border x:Name="SidebarCard" Grid.Column="2" Style="{StaticResource CardContainerSoft}">
-              <TabControl x:Name="PartyTabs" Style="{StaticResource SectionTabs}" Padding="0,4,0,0">
+              <!-- ═══ Sieve sizes ═══ -->
               <TabItem Style="{StaticResource SectionTabItem}">
-                <!-- Count lives in the tab label, beside the word it counts. -->
+                <TabItem.Header>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Sieve Sizes" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource CountBadge}" Margin="8,0,0,0" Padding="7,1,7,2">
+                      <TextBlock x:Name="SizeCount" Text="0" Style="{StaticResource CountBadgeText}"/>
+                    </Border>
+                  </StackPanel>
+                </TabItem.Header>
+                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=SizeGrid}">
+                  <!-- Laid out like the Dashboard filter bar: dropdowns, then the search box taking
+                       what is left, then Clear and Add. Same plain dropdowns and search box. -->
+                  <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*" MinWidth="150"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <TextBlock Text="STATUS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="SizeStatusFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter sizes by status">
+                        <ComboBoxItem>All statuses</ComboBoxItem>
+                        <ComboBoxItem>Active</ComboBoxItem>
+                        <ComboBoxItem>Retired</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                      <TextBlock Text="USE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="SizeUseFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter sizes by use">
+                        <ComboBoxItem>Any use</ComboBoxItem>
+                        <ComboBoxItem>Sellable</ComboBoxItem>
+                        <ComboBoxItem>Import only</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                      <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <Grid>
+                        <TextBox x:Name="SizeSearch" Style="{StaticResource SearchBar}"
+                        Tag="Code or sheet name" TextChanged="MasterSearch_Changed"
+                        PreviewKeyDown="Search_KeyDown" AutomationProperties.Name="Search sieve sizes"/>
+                        <Button Click="MasterSearchClear_Click" Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                                Focusable="False" Width="20" Height="20" Padding="0"
+                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                Visibility="Collapsed" Cursor="Hand"
+                                ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                          <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                                Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                                StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="3" Content="Clear" Click="MasterClearFilters_Click" Style="{StaticResource DashButton}"
+                      VerticalAlignment="Bottom" FocusVisualStyle="{x:Null}"/>
+                    <Button Grid.Column="4" x:Name="AddSizeButton" Content="Add size"
+                      Click="AddSize_Click" Style="{StaticResource PrimaryAction}"
+                      VerticalAlignment="Bottom" Margin="8,0,2,0" FocusVisualStyle="{x:Null}"/>
+                  </Grid>
+                  <Grid>
+                    <DataGrid x:Name="SizeGrid" BorderThickness="0" IsReadOnly="True" SelectionMode="Single" CellStyle="{StaticResource MasterCell}" EnableRowVirtualization="False" EnableColumnVirtualization="False" HorizontalScrollBarVisibility="Auto"
+                              MouseDoubleClick="MasterRow_DoubleClick" AutomationProperties.Name="Sieve sizes">
+                      <DataGrid.Columns>
+                        <DataGridTextColumn Header="CODE" Width="Auto" Binding="{Binding Code}"/>
+                        <DataGridTextColumn Header="ON THE SHEET" Width="Auto" Binding="{Binding ShortName}"/>
+                        <DataGridTextColumn Header="ORDER" Width="Auto" Binding="{Binding SortOrder}"
+                                            ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                        <!-- 0.2 and 0.25 are corrupt cells from the sales workbook (docs/04 §4.1),
+                             kept only so the importer can resolve old lines. No grade trades them. -->
+                        <DataGridTextColumn Header="USE" Width="Auto" Binding="{Binding Code, Converter={StaticResource SellableSize}}"/>
+                        <DataGridTemplateColumn Header="STATUS" Width="Auto" CellTemplate="{StaticResource StatusBadgeTemplate}"/>
+                        <DataGridTemplateColumn Header="ACTIONS" Width="Auto" CellTemplate="{StaticResource MasterActions}"/>
+                      </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
+                                Visibility="{Binding ItemsSource, ElementName=SizeGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
+                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No sieve sizes match"/>
+                      <TextBlock Style="{StaticResource EmptyStateBody}" Text="Change the search or press Clear filters."/>
+                    </StackPanel>
+                  </Grid>
+                </DockPanel>
+              </TabItem>
+
+              <!-- ═══ Buyers ═══ -->
+              <TabItem Style="{StaticResource SectionTabItem}">
                 <TabItem.Header>
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="Buyers" VerticalAlignment="Center"/>
@@ -5844,47 +5818,99 @@
                     </Border>
                   </StackPanel>
                 </TabItem.Header>
-                <!-- FocusedElement points at the list: without it the tab hands focus to the
-                     first focusable child, the Add button, whose template then draws its focus
-                     ring and makes the button look pressed the moment you open the tab. -->
-                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=BuyerScroll}">
-                  <Button DockPanel.Dock="Top" Margin="0,2,2,10" FocusVisualStyle="{x:Null}" Content="Add buyer" Click="AddBuyer_Click" HorizontalAlignment="Right"
-                          Style="{StaticResource SecondaryAction}" MinWidth="104"/>
-                  <ScrollViewer x:Name="BuyerScroll" VerticalScrollBarVisibility="Auto"
-                                Focusable="True" PanningMode="VerticalOnly"
-                                AutomationProperties.Name="Buyers">
-                    <ItemsControl x:Name="BuyerGrid">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                          <Border Style="{StaticResource PartyRow}">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                              </Grid.ColumnDefinitions>
-                              <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Name}" Style="{StaticResource PartyName}"/>
-                                <TextBlock Style="{StaticResource PartyMeta}"
-                                           Text="{Binding DefaultTermsDays, StringFormat={}Payment terms · {0} days}"/>
-                              </StackPanel>
-                              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <!-- A typo in a buyer name used to be permanent from inside the
-                                     app: add was the only operation this page had. -->
-                                <Button Content="Edit" Click="EditBuyer_Click" Margin="0,0,8,0"
-                                        Style="{StaticResource SecondaryAction}" MinWidth="64"
-                                        AutomationProperties.HelpText="Rename this buyer, change its terms, or deactivate it"/>
-                                <ContentControl Content="{Binding}" VerticalAlignment="Center"
-                                                ContentTemplate="{StaticResource StatusBadgeTemplate}"/>
-                              </StackPanel>
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
+                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=BuyerGrid}">
+                  <!-- Laid out like the Dashboard filter bar: dropdowns, then the search box taking
+                       what is left, then Clear and Add. Same plain dropdowns and search box. -->
+                  <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*" MinWidth="150"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <TextBlock Text="STATUS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="BuyerStatusFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter buyers by status">
+                        <ComboBoxItem>All statuses</ComboBoxItem>
+                        <ComboBoxItem>Active</ComboBoxItem>
+                        <ComboBoxItem>Inactive</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                      <TextBlock Text="TERMS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="BuyerTermsFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter buyers by terms">
+                        <ComboBoxItem>Any terms</ComboBoxItem>
+                        <ComboBoxItem>Same day (0)</ComboBoxItem>
+                        <ComboBoxItem>1 to 30 days</ComboBoxItem>
+                        <ComboBoxItem>31 to 60 days</ComboBoxItem>
+                        <ComboBoxItem>Over 60 days</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                      <TextBlock Text="CREDIT LIMIT" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="BuyerCreditFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter buyers by credit limit">
+                        <ComboBoxItem>Any</ComboBoxItem>
+                        <ComboBoxItem>Limit set</ComboBoxItem>
+                        <ComboBoxItem>No limit</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                      <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <Grid>
+                        <TextBox x:Name="BuyerSearch" Style="{StaticResource SearchBar}"
+                        Tag="Buyer name" TextChanged="MasterSearch_Changed"
+                        PreviewKeyDown="Search_KeyDown" AutomationProperties.Name="Search buyers"/>
+                        <Button Click="MasterSearchClear_Click" Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                                Focusable="False" Width="20" Height="20" Padding="0"
+                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                Visibility="Collapsed" Cursor="Hand"
+                                ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                          <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                                Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                                StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="4" Content="Clear" Click="MasterClearFilters_Click" Style="{StaticResource DashButton}"
+                      VerticalAlignment="Bottom" FocusVisualStyle="{x:Null}"/>
+                    <Button Grid.Column="5" x:Name="AddBuyerButton" Content="Add buyer"
+                      Click="AddBuyer_Click" Style="{StaticResource PrimaryAction}"
+                      VerticalAlignment="Bottom" Margin="8,0,2,0" FocusVisualStyle="{x:Null}"/>
+                  </Grid>
+                  <Grid>
+                    <DataGrid x:Name="BuyerGrid" BorderThickness="0" IsReadOnly="True" SelectionMode="Single" CellStyle="{StaticResource MasterCell}" EnableRowVirtualization="False" EnableColumnVirtualization="False" HorizontalScrollBarVisibility="Auto"
+                              MouseDoubleClick="MasterRow_DoubleClick" AutomationProperties.Name="Buyers">
+                      <DataGrid.Columns>
+                        <DataGridTextColumn Header="NAME" Width="Auto" Binding="{Binding Name}"/>
+                        <DataGridTextColumn Header="TERMS (DAYS)" Width="Auto" Binding="{Binding DefaultTermsDays}"
+                                            ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                        <DataGridTextColumn Header="CREDIT LIMIT" Width="Auto" Binding="{Binding CreditLimit, StringFormat=N2, TargetNullValue='No limit'}"
+                                            ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                        <DataGridTemplateColumn Header="STATUS" Width="Auto" CellTemplate="{StaticResource StatusBadgeTemplate}"/>
+                        <DataGridTemplateColumn Header="ACTIONS" Width="Auto" CellTemplate="{StaticResource MasterActions}"/>
+                      </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
+                                Visibility="{Binding ItemsSource, ElementName=BuyerGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
+                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No buyers match"/>
+                      <TextBlock Style="{StaticResource EmptyStateBody}" Text="Change the search or press Clear filters."/>
+                    </StackPanel>
+                  </Grid>
                 </DockPanel>
               </TabItem>
+
+              <!-- ═══ Brokers ═══ -->
               <TabItem Style="{StaticResource SectionTabItem}">
-                <!-- Count lives in the tab label, beside the word it counts. -->
                 <TabItem.Header>
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="Brokers" VerticalAlignment="Center"/>
@@ -5893,157 +5919,179 @@
                     </Border>
                   </StackPanel>
                 </TabItem.Header>
-                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=BrokerScroll}">
-                  <Button DockPanel.Dock="Top" Margin="0,2,2,10" FocusVisualStyle="{x:Null}" Content="Add broker" Click="AddBroker_Click" HorizontalAlignment="Right"
-                          Style="{StaticResource SecondaryAction}" MinWidth="104"/>
-                  <ScrollViewer x:Name="BrokerScroll" VerticalScrollBarVisibility="Auto"
-                                Focusable="True" PanningMode="VerticalOnly"
-                                AutomationProperties.Name="Brokers">
-                    <ItemsControl x:Name="BrokerGrid">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                          <Border Style="{StaticResource PartyRow}">
-                            <Grid>
-                              <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-                              </Grid.ColumnDefinitions>
-                              <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Name}" Style="{StaticResource PartyName}"/>
-                                <TextBlock Style="{StaticResource PartyMeta}"
-                                           Text="{Binding DefaultBrokerPct, StringFormat={}Commission · {0:N2}%}"/>
-                              </StackPanel>
-                              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="Edit" Click="EditBroker_Click" Margin="0,0,8,0"
-                                        Style="{StaticResource SecondaryAction}" MinWidth="64"
-                                        AutomationProperties.HelpText="Rename this broker, change its commission, or deactivate it"/>
-                                <ContentControl Content="{Binding}" VerticalAlignment="Center"
-                                                ContentTemplate="{StaticResource StatusBadgeTemplate}"/>
-                              </StackPanel>
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
+                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=BrokerGrid}">
+                  <!-- Laid out like the Dashboard filter bar: dropdowns, then the search box taking
+                       what is left, then Clear and Add. Same plain dropdowns and search box. -->
+                  <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*" MinWidth="150"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <TextBlock Text="STATUS" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="BrokerStatusFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter brokers by status">
+                        <ComboBoxItem>All statuses</ComboBoxItem>
+                        <ComboBoxItem>Active</ComboBoxItem>
+                        <ComboBoxItem>Inactive</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                      <TextBlock Text="COMMISSION" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="BrokerPctFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter brokers by commission">
+                        <ComboBoxItem>Any commission</ComboBoxItem>
+                        <ComboBoxItem>0%</ComboBoxItem>
+                        <ComboBoxItem>Up to 1%</ComboBoxItem>
+                        <ComboBoxItem>Over 1%</ComboBoxItem>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                      <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <Grid>
+                        <TextBox x:Name="BrokerSearch" Style="{StaticResource SearchBar}"
+                        Tag="Broker name" TextChanged="MasterSearch_Changed"
+                        PreviewKeyDown="Search_KeyDown" AutomationProperties.Name="Search brokers"/>
+                        <Button Click="MasterSearchClear_Click" Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                                Focusable="False" Width="20" Height="20" Padding="0"
+                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                Visibility="Collapsed" Cursor="Hand"
+                                ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                          <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                                Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                                StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="3" Content="Clear" Click="MasterClearFilters_Click" Style="{StaticResource DashButton}"
+                      VerticalAlignment="Bottom" FocusVisualStyle="{x:Null}"/>
+                    <Button Grid.Column="4" x:Name="AddBrokerButton" Content="Add broker"
+                      Click="AddBroker_Click" Style="{StaticResource PrimaryAction}"
+                      VerticalAlignment="Bottom" Margin="8,0,2,0" FocusVisualStyle="{x:Null}"/>
+                  </Grid>
+                  <Grid>
+                    <DataGrid x:Name="BrokerGrid" BorderThickness="0" IsReadOnly="True" SelectionMode="Single" CellStyle="{StaticResource MasterCell}" EnableRowVirtualization="False" EnableColumnVirtualization="False" HorizontalScrollBarVisibility="Auto"
+                              MouseDoubleClick="MasterRow_DoubleClick" AutomationProperties.Name="Brokers">
+                      <DataGrid.Columns>
+                        <DataGridTextColumn Header="NAME" Width="Auto" Binding="{Binding Name}"/>
+                        <DataGridTextColumn Header="DEFAULT %" Width="Auto" Binding="{Binding DefaultBrokerPct, StringFormat=N2}"
+                                            ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
+                        <DataGridTemplateColumn Header="STATUS" Width="Auto" CellTemplate="{StaticResource StatusBadgeTemplate}"/>
+                        <DataGridTemplateColumn Header="ACTIONS" Width="Auto" CellTemplate="{StaticResource MasterActions}"/>
+                      </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
+                                Visibility="{Binding ItemsSource, ElementName=BrokerGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
+                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No brokers match"/>
+                      <TextBlock Style="{StaticResource EmptyStateBody}" Text="Change the search or press Clear filters."/>
+                    </StackPanel>
+                  </Grid>
                 </DockPanel>
               </TabItem>
-              </TabControl>
-            </Border>
-          </Grid>
 
-          <!-- ── Bottom tabs ────────────────────────────────────────────────── -->
-          <Border Grid.Row="2" Style="{StaticResource CardContainer}" Margin="0,16,0,0" Height="286">
-            <TabControl Style="{StaticResource SectionTabs}">
-              <TabItem Header="Sieve Sizes" Style="{StaticResource SectionTabItem}">
-                <Grid Margin="0,4,0,0">
-                  <!-- Left-aligned and bounded: a star-width last column stretched four narrow
-                       columns across the full card and left a field of empty table. -->
-                  <DataGrid x:Name="SizeGrid" BorderThickness="0"
-                            AutomationProperties.Name="Sieve sizes">
-                    <DataGrid.Columns>
-                      <DataGridTextColumn Header="CODE" Binding="{Binding Code}" Width="*"/>
-                      <!-- What the printed sheet calls it, which is what every picker in the app
-                           now shows. Beside the code, never instead of it. -->
-                      <DataGridTextColumn Header="ON THE SHEET" Binding="{Binding ShortName}" Width="*"/>
-                      <DataGridTextColumn Header="ORDER" Binding="{Binding SortOrder}" Width="*"
-                                          ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                      <!-- 0.2 and 0.25 are corrupt cells from the sales workbook (docs/04 §4.1),
-                           kept in size_bucket only so the importer can resolve 46 lines. No grade
-                           trades them. Listing them beside real sieve sizes with nothing to say so
-                           is how someone eventually pairs one to a grade. -->
-                      <DataGridTextColumn Header="SELLABLE" Binding="{Binding Code, Converter={StaticResource SellableSize}}"
-                                          Width="*"/>
-                      <!-- LOWER MM / UPPER MM are not shown. They are null for every size and have
-                           been since the schema was written: docs/03 Q6 (sieve mm definitions) is
-                           still unanswered, and nothing in the app reads them. Two permanently
-                           blank columns read as missing data rather than as an open question.
-                           The nullable columns stay in size_bucket — when Q6 is answered the data
-                           has somewhere to land and these two lines come back. -->
-                    </DataGrid.Columns>
-                  </DataGrid>
-                  <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
-                              Visibility="{Binding ItemsSource, ElementName=SizeGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
-                    <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No sieve sizes"/>
-                    <TextBlock Style="{StaticResource EmptyStateBody}" Text="Press Refresh to load the catalogue."/>
+              <!-- ═══ Prices ═══ Managers and owners only, as before. -->
+              <TabItem x:Name="PriceTab" Style="{StaticResource SectionTabItem}">
+                <TabItem.Header>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Price Configuration" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource CountBadge}" Margin="8,0,0,0" Padding="7,1,7,2">
+                      <TextBlock x:Name="PriceCount" Text="0" Style="{StaticResource CountBadgeText}"/>
+                    </Border>
                   </StackPanel>
-                </Grid>
-              </TabItem>
-
-              <TabItem Header="Price Configuration" Style="{StaticResource SectionTabItem}">
-                <Grid Margin="0,4,0,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="330"/><ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-
-                  <!-- Left · what the price applies to. Right · the price itself. -->
-                  <!-- Two columns: stacked in one, PRICE PER CARAT and Save fell off the
-                       bottom of the card and could not be reached at all. -->
-                  <Grid Grid.Column="0" Margin="0,0,20,0">
+                </TabItem.Header>
+                <DockPanel Margin="0,6,0,0" FocusManager.FocusedElement="{Binding ElementName=PriceGrid}">
+                  <!-- Laid out like the Dashboard filter bar: dropdowns, then the search box taking
+                       what is left, then Clear and Add. Same plain dropdowns and search box. -->
+                  <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
                     <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*" MinWidth="150"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                      <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,12">
-                      <TextBlock Text="GRADE" Style="{StaticResource FormLabel}"/>
-                      <ComboBox x:Name="PriceGradePicker" Style="{StaticResource GradePicker}" SelectionChanged="PriceGrade_Changed"
-                                PreviewMouseWheel="NoWheelChange"
-                                AutomationProperties.Name="Price list grade"/>
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <TextBlock Text="CONTEXT" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="PriceContextFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter prices by context">
+                        <ComboBoxItem>All contexts</ComboBoxItem>
+                        <ComboBoxItem>SALE</ComboBoxItem>
+                        <ComboBoxItem>STOCK</ComboBoxItem>
+                        <ComboBoxItem>REJECTION</ComboBoxItem>
+                        </ComboBox>
                     </StackPanel>
-                    <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
-                      <TextBlock Text="SIZE" Style="{StaticResource FormLabel}"/>
-                      <ComboBox x:Name="PriceSizePicker" Style="{StaticResource SizePicker}" PreviewMouseWheel="NoWheelChange"
-                                AutomationProperties.Name="Price list size"/>
+                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                      <TextBlock Text="VALIDITY" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="PriceValidityFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter prices by validity">
+                        <ComboBoxItem>Current and ended</ComboBoxItem>
+                        <ComboBoxItem>Current</ComboBoxItem>
+                        <ComboBoxItem>Ended</ComboBoxItem>
+                        </ComboBox>
                     </StackPanel>
-                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,12">
-                      <TextBlock Text="CONTEXT" Style="{StaticResource FormLabel}"/>
-                      <ComboBox x:Name="PriceContext" Height="34" SelectedIndex="0"
-                                PreviewMouseWheel="NoWheelChange">
-                        <ComboBoxItem>SALE</ComboBoxItem><ComboBoxItem>STOCK</ComboBoxItem><ComboBoxItem>REJECTION</ComboBoxItem>
-                      </ComboBox>
+                    <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                      <TextBlock Text="GRADE" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <ComboBox x:Name="PriceGradeFilter" SelectedIndex="0" Height="34" MinWidth="140"
+                        SelectionChanged="MasterFilter_Changed" PreviewMouseWheel="NoWheelChange"
+                        AutomationProperties.Name="Filter prices by grade"/>
                     </StackPanel>
-                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
-                      <TextBlock Text="PRICE PER CARAT" Style="{StaticResource FormLabel}"/>
-                      <TextBox x:Name="PriceValue" MaxLength="12" Style="{StaticResource FormNumeric}"/>
+                    <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                      <TextBlock Text="SEARCH" Style="{StaticResource KpiLabel}" Margin="0,0,0,5"/>
+                      <Grid>
+                        <TextBox x:Name="PriceSearch" Style="{StaticResource SearchBar}"
+                        Tag="Grade or size" TextChanged="MasterSearch_Changed"
+                        PreviewKeyDown="Search_KeyDown" AutomationProperties.Name="Search prices"/>
+                        <Button Click="MasterSearchClear_Click" Style="{StaticResource GhostButton}" FocusVisualStyle="{x:Null}"
+                                Focusable="False" Width="20" Height="20" Padding="0"
+                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                Visibility="Collapsed" Cursor="Hand"
+                                ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search">
+                          <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stretch="None"
+                                Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                                StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                      </Grid>
                     </StackPanel>
-                    <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Content="Save price"
-                            Click="AddPrice_Click" HorizontalAlignment="Left" VerticalAlignment="Top"
-                            Margin="2,6,0,2" FocusVisualStyle="{x:Null}"
-                            Style="{StaticResource PrimaryAction}"/>
+                    <Button Grid.Column="4" Content="Clear" Click="MasterClearFilters_Click" Style="{StaticResource DashButton}"
+                      VerticalAlignment="Bottom" FocusVisualStyle="{x:Null}"/>
+                    <Button Grid.Column="5" x:Name="AddPriceButton" Content="Add price"
+                      Click="AddPrice_Click" Style="{StaticResource PrimaryAction}"
+                      VerticalAlignment="Bottom" Margin="8,0,2,0" FocusVisualStyle="{x:Null}"/>
                   </Grid>
-
-                  <Grid Grid.Column="1">
-                    <DataGrid x:Name="PriceGrid" BorderThickness="0"
-                              AutomationProperties.Name="Price list">
+                  <Grid>
+                    <DataGrid x:Name="PriceGrid" BorderThickness="0" IsReadOnly="True" SelectionMode="Single" CellStyle="{StaticResource MasterCell}" EnableRowVirtualization="False" EnableColumnVirtualization="False" HorizontalScrollBarVisibility="Auto"
+                              MouseDoubleClick="MasterRow_DoubleClick" AutomationProperties.Name="Price list">
                       <DataGrid.Columns>
-                        <!-- Proportional, not one star column: a single * absorbed every spare
-                             pixel, which is why the gap before FROM was always the widest. -->
-                        <!-- The same mark as every other grid and every picker in the app, with
-                             the stored code and the full name on the tooltip. This column used to
-                             bind the raw code, so the price editor was the one page that called a
-                             fifth of a carat "0.2" while the sheet, the stock table and its own
-                             picker above all called it "1/5". -->
-                        <DataGridTextColumn Header="GRADE" Binding="{Binding GradeShort}" Width="*"
-                                            ElementStyle="{StaticResource GradeCellText}"/>
-                        <DataGridTextColumn Header="SIZE" Binding="{Binding SizeShort}" Width="*"
-                                            ElementStyle="{StaticResource SizeCellText}"/>
-                        <DataGridTextColumn Header="CONTEXT" Binding="{Binding Context}" Width="*"/>
-                        <DataGridTextColumn Header="PRICE/CT" Binding="{Binding PricePerCt, Converter={StaticResource Money}}" Width="*"
+                        <DataGridTextColumn Header="GRADE" Width="Auto" Binding="{Binding GradeShort}"/>
+                        <DataGridTextColumn Header="SIZE" Width="Auto" Binding="{Binding SizeShort}"/>
+                        <DataGridTextColumn Header="CONTEXT" Width="Auto" Binding="{Binding Context}"/>
+                        <DataGridTextColumn Header="PRICE/CT" Width="Auto" Binding="{Binding PricePerCt, Converter={StaticResource Money}}"
                                             ElementStyle="{StaticResource Num}" HeaderStyle="{StaticResource AppNumericHeader}"/>
-                        <DataGridTextColumn Header="FROM" Binding="{Binding EffectiveFrom, StringFormat=dd-MM-yy}" Width="*"/>
+                        <DataGridTextColumn Header="FROM" Width="Auto" Binding="{Binding EffectiveFrom, StringFormat=dd-MM-yy}"/>
+                        <DataGridTextColumn Header="TO" Width="Auto" Binding="{Binding EffectiveTo, StringFormat=dd-MM-yy, TargetNullValue=Open}"/>
+                        <DataGridTextColumn Header="STATUS" Width="Auto" Binding="{Binding Status}"/>
+                        <DataGridTemplateColumn Header="ACTIONS" Width="Auto" CellTemplate="{StaticResource MasterActions}"/>
                       </DataGrid.Columns>
                     </DataGrid>
                     <StackPanel VerticalAlignment="Center" IsHitTestVisible="False"
                                 Visibility="{Binding ItemsSource, ElementName=PriceGrid, Converter={StaticResource Empty}, ConverterParameter=Loaded}">
-                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No prices configured"/>
-                      <TextBlock Style="{StaticResource EmptyStateBody}"
-                                 Text="Choose a grade, size and context on the left, enter a price per carat, then press Save price."/>
+                      <TextBlock Style="{StaticResource EmptyStateTitle}" Text="No prices to show"/>
+                      <TextBlock Style="{StaticResource EmptyStateBody}" Text="Press Add price to set a price per carat, or press Clear filters."/>
                     </StackPanel>
                   </Grid>
-                </Grid>
+                </DockPanel>
               </TabItem>
             </TabControl>
           </Border>

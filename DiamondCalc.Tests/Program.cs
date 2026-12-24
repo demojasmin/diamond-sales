@@ -2869,6 +2869,82 @@ foreach (var (name, ok, detail) in DiamondCalc.Tests.DialogProbe.Run())
     tCol.Join();
 }
 
+// ── Master data tabs: search, filters, validation ──
+{
+    var gs = new List<DiamondDesktop.Data.Grade>
+    {
+        new() { GradeId = 1, Code = "OW", DisplayName = "Off White", Aliases = "O W;OFFW", SortOrder = 10, Active = true },
+        new() { GradeId = 2, Code = "GH", DisplayName = "Ghost", Aliases = null, SortOrder = 20, Active = false },
+        new() { GradeId = 3, Code = "XX", DisplayName = "Extra", Aliases = "", SortOrder = 500, Active = true },
+    };
+    Check("MASTER - grade search finds code, name and alias", DiamondDesktop.MasterFilter.Grades(gs, "offw", 0, 0, 0).Single().Code == "OW"
+        && DiamondDesktop.MasterFilter.Grades(gs, "ghost", 0, 0, 0).Single().Code == "GH");
+    Check("MASTER - grade filters combine: active + on report + with aliases",
+        DiamondDesktop.MasterFilter.Grades(gs, "", 1, 1, 1).Select(g => g.Code).SequenceEqual(["OW"]));
+    Check("MASTER - inactive and off-report filters", DiamondDesktop.MasterFilter.Grades(gs, "", 2, 0, 0).Single().Code == "GH"
+        && DiamondDesktop.MasterFilter.Grades(gs, "", 0, 2, 2).Single().Code == "XX");
+    Check("MASTER - index 0 everywhere shows everything", DiamondDesktop.MasterFilter.Grades(gs, "", 0, 0, 0).Count == 3);
+
+    var bs = new List<DiamondDesktop.Data.Buyer>
+    {
+        new() { Name = "Alpha", DefaultTermsDays = 0, CreditLimit = null, Active = true },
+        new() { Name = "Beta", DefaultTermsDays = 30, CreditLimit = 5000m, Active = true },
+        new() { Name = "Gamma", DefaultTermsDays = 45, CreditLimit = null, Active = false },
+        new() { Name = "Delta", DefaultTermsDays = 90, CreditLimit = 0m, Active = true },
+    };
+    Check("MASTER - buyer terms bands", DiamondDesktop.MasterFilter.Buyers(bs, "", 0, 1, 0).Single().Name == "Alpha"
+        && DiamondDesktop.MasterFilter.Buyers(bs, "", 0, 2, 0).Single().Name == "Beta"
+        && DiamondDesktop.MasterFilter.Buyers(bs, "", 0, 3, 0).Single().Name == "Gamma"
+        && DiamondDesktop.MasterFilter.Buyers(bs, "", 0, 4, 0).Single().Name == "Delta");
+    Check("MASTER - a credit limit of 0 is still a limit set", DiamondDesktop.MasterFilter.Buyers(bs, "", 1, 0, 1).Select(b => b.Name).SequenceEqual(["Beta", "Delta"]));
+    Check("MASTER - buyer search ignores case", DiamondDesktop.MasterFilter.Buyers(bs, "GAM", 0, 0, 0).Single().Name == "Gamma");
+
+    var ks = new List<DiamondDesktop.Data.Broker>
+    {
+        new() { Name = "Zero", DefaultBrokerPct = 0m, Active = true },
+        new() { Name = "One", DefaultBrokerPct = 1m, Active = true },
+        new() { Name = "Two", DefaultBrokerPct = 1.5m, Active = false },
+    };
+    Check("MASTER - broker commission bands", DiamondDesktop.MasterFilter.Brokers(ks, "", 0, 1).Single().Name == "Zero"
+        && DiamondDesktop.MasterFilter.Brokers(ks, "", 0, 2).Single().Name == "One"
+        && DiamondDesktop.MasterFilter.Brokers(ks, "", 0, 3).Single().Name == "Two"
+        && DiamondDesktop.MasterFilter.Brokers(ks, "", 1, 3).Count == 0);
+
+    var zs = new List<DiamondDesktop.Data.SizeBucket>
+    {
+        new() { Code = "+6.5", SortOrder = 1, Active = true },
+        new() { Code = "0.2", SortOrder = 2, Active = true },
+        new() { Code = "-2", SortOrder = 3, Active = false },
+    };
+    Check("MASTER - size use and status filters", DiamondDesktop.MasterFilter.Sizes(zs, "", 1, 1, c => c != "0.2").Single().Code == "+6.5"
+        && DiamondDesktop.MasterFilter.Sizes(zs, "", 0, 2, c => c != "0.2").Single().Code == "0.2"
+        && DiamondDesktop.MasterFilter.Sizes(zs, "", 2, 0, c => true).Single().Code == "-2");
+
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var ps = new List<DiamondDesktop.PriceRow>
+    {
+        new() { Price = new() { Context = "SALE", EffectiveFrom = today.AddDays(-10), EffectiveTo = today.AddDays(-1) }, GradeShort = "OW", SizeShort = "1/5" },
+        new() { Price = new() { Context = "SALE", EffectiveFrom = today }, GradeShort = "OW", SizeShort = "1/5" },
+        new() { Price = new() { Context = "STOCK", EffectiveFrom = today }, GradeShort = "#", SizeShort = "+6.5" },
+    };
+    Check("MASTER - price validity, context and grade filters", DiamondDesktop.MasterFilter.Prices(ps, "", null, 2, null).Single().Status == "Ended"
+        && DiamondDesktop.MasterFilter.Prices(ps, "", "SALE", 1, "OW").Count == 1
+        && DiamondDesktop.MasterFilter.Prices(ps, "+6.5", null, 0, null).Single().Context == "STOCK");
+
+    Check("MASTER - a new grade code may not be another grade's alias",
+        DiamondDesktop.MasterFilter.GradeProblem("offw", "New", "", "", false, gs)?.Contains("OW") == true);
+    Check("MASTER - an alias may not be another grade's code",
+        DiamondDesktop.MasterFilter.GradeProblem("NEW", "New", "a; gh", "", false, gs)?.Contains("GH") == true);
+    Check("MASTER - editing a grade excludes itself, order required on edit",
+        DiamondDesktop.MasterFilter.GradeProblem("OW", "Off White", "O W;OFFW", "10", true, gs.Where(g => g.GradeId != 1)) is null
+        && DiamondDesktop.MasterFilter.GradeProblem("OW", "Off White", "", "", true, gs.Where(g => g.GradeId != 1)) is not null);
+    Check("MASTER - grade name is required", DiamondDesktop.MasterFilter.GradeProblem("NEW", "", "", "", false, gs) is not null);
+    Check("MASTER - credit limit: blank is no limit, negative refused",
+        DiamondDesktop.MasterFilter.CreditLimitProblem("", out var none) is null && none is null
+        && DiamondDesktop.MasterFilter.CreditLimitProblem("-1", out _) is not null
+        && DiamondDesktop.MasterFilter.CreditLimitProblem("2500", out var lim) is null && lim == 2500m);
+}
+
 Console.WriteLine();
 Console.WriteLine(failed == 0 ? "All checks passed." : $"{failed} check(s) FAILED.");
 return failed == 0 ? 0 : 1;

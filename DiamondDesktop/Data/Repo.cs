@@ -35,6 +35,12 @@ public sealed record WriteResult(string? Failure, string? Warning = null)
     public bool Ok => Failure is null;
 }
 
+/// <summary>
+/// What a Master data delete came to. InUse means the database refused because invoices, stock or
+/// prices still point at the row (a foreign key, 23503) -- the record is history and stays.
+/// </summary>
+public sealed record DeleteResult(bool Deleted, bool InUse, string? Failure);
+
 /// <summary>Every read comes from a view or a plain table; every computed number is Postgres'.</summary>
 public static class Repo
 {
@@ -78,6 +84,10 @@ public static class Repo
     public static async Task<List<Grade>> GradesAsync() =>
         (await Db.Client.From<Grade>().Filter("active", Operator.Equals, "true")
             .Order("sort_order", Ordering.Ascending).Get()).Models;
+
+    /// <summary>Every grade, retired ones included -- for Master data, where they are switched back on.</summary>
+    public static async Task<List<Grade>> AllGradesAsync() =>
+        (await Db.Client.From<Grade>().Order("sort_order", Ordering.Ascending).Get()).Models;
 
     public static async Task<List<SizeBucket>> SizesAsync() =>
         (await Db.Client.From<SizeBucket>().Order("sort_order", Ordering.Ascending).Get()).Models;
@@ -1253,7 +1263,8 @@ public static class Repo
     /// nothing else on the row is sent — and buyer_id is untouched, which is what every invoice
     /// ever raised for them points at. A rename is not a new buyer.
     /// </summary>
-    public static async Task<string?> UpdateBuyerAsync(long buyerId, string name, int termsDays, bool active)
+    public static async Task<string?> UpdateBuyerAsync(long buyerId, string name, int termsDays,
+                                                       decimal? creditLimit, bool active)
     {
         try
         {
@@ -1261,6 +1272,7 @@ public static class Repo
                 .Filter("buyer_id", Operator.Equals, buyerId.ToString())
                 .Set(x => x.Name, name)
                 .Set(x => x.DefaultTermsDays, termsDays)
+                .Set(x => x.CreditLimit!, creditLimit!)
                 .Set(x => x.Active, active)
                 .Update();
             return null;
@@ -1283,30 +1295,73 @@ public static class Repo
         catch (Exception e) { return Err(e); }
     }
 
-    public static async Task<string?> AddBuyerAsync(string name, int termsDays)
+    public static async Task<string?> AddBuyerAsync(string name, int termsDays, decimal? creditLimit)
     {
         try
         {
-            await Db.Client.From<Buyer>().Insert(new Buyer { Name = name, DefaultTermsDays = termsDays, Active = true });
+            await Db.Client.From<Buyer>().Insert(new Buyer
+            {
+                Name = name, DefaultTermsDays = termsDays, CreditLimit = creditLimit, Active = true,
+            });
             return null;
         }
         catch (Exception e) { return Err(e); }
     }
 
     /// <summary>
-    /// Saves an edited alias list for one grade. Only this column is writable from Master data:
-    /// code, name and sort order are referenced by imports and stock, and changing them from a
-    /// grid cell would be a schema-level act dressed up as a typo.
+    /// Saves a grade's name, aliases, order and active flag. The CODE is never sent: imports, sheet
+    /// rates and stock all key on it, so it is fixed once the grade exists.
     /// </summary>
-    public static async Task<string?> SetGradeAliasesAsync(long gradeId, string aliases)
+    public static async Task<string?> UpdateGradeAsync(long gradeId, string displayName, string aliases,
+                                                       int sortOrder, bool active)
     {
         try
         {
             await Db.Client.From<Grade>().Filter(GradeIdColumn, Operator.Equals, gradeId)
-                .Set(g => g.Aliases!, aliases.Length == 0 ? null! : aliases).Update();
+                .Set(g => g.DisplayName!, displayName)
+                .Set(g => g.Aliases!, aliases.Length == 0 ? null! : aliases)
+                .Set(g => g.SortOrder, sortOrder)
+                .Set(g => g.Active, active)
+                .Update();
             return null;
         }
         catch (Exception e) { return Err(e); }
+    }
+
+    /// <summary>A sieve's order and active flag. The code stays, for the same reason a grade's does.</summary>
+    public static async Task<string?> UpdateSizeAsync(long sizeId, int sortOrder, bool active)
+    {
+        try
+        {
+            await Db.Client.From<SizeBucket>().Filter(SizeIdColumn, Operator.Equals, sizeId)
+                .Set(s => s.SortOrder, sortOrder)
+                .Set(s => s.Active, active)
+                .Update();
+            return null;
+        }
+        catch (Exception e) { return Err(e); }
+    }
+
+    /// <summary>
+    /// Deletes one master row. A row still referenced comes back InUse rather than as an error, so
+    /// the caller can offer to deactivate it instead. Re-reads afterwards because a delete RLS does
+    /// not allow is not an error in PostgREST -- it simply removes nothing.
+    /// </summary>
+    public static async Task<DeleteResult> DeleteRowAsync<T>(string idColumn, long id) where T : Supabase.Postgrest.Models.BaseModel, new()
+    {
+        try
+        {
+            await Db.Client.From<T>().Filter(idColumn, Operator.Equals, id.ToString()).Delete();
+            var left = await Db.Client.From<T>().Filter(idColumn, Operator.Equals, id.ToString()).Get();
+            return left.Models.Count == 0
+                ? new DeleteResult(true, false, null)
+                : new DeleteResult(false, false, "Only a manager or owner can delete this record.");
+        }
+        catch (Exception e)
+        {
+            return ErrCode(e) == "23503" ? new DeleteResult(false, true, null)
+                                         : new DeleteResult(false, false, Err(e));
+        }
     }
 
     public static async Task<string?> AddBrokerAsync(string name, decimal pct)
@@ -1327,7 +1382,16 @@ public static class Repo
                 .Filter(GradeIdColumn, Operator.Equals, gradeId)
                 .Filter(SizeIdColumn, Operator.Equals, sizeId)
                 .Filter("context", Operator.Equals, context).Get())
-                .Models.Where(p => p.EffectiveTo is null);
+                .Models.Where(p => p.EffectiveTo is null).ToList();
+
+            // A price opened TODAY is corrected in place. Ending it "yesterday" would put its end
+            // before its start, which price_list's check refuses, and it never applied to a day.
+            if (open.FirstOrDefault(p => p.EffectiveFrom >= Today) is { } todays)
+            {
+                todays.PricePerCt = price;
+                await Db.Client.From<PriceList>().Update(todays);
+                return null;
+            }
 
             foreach (var row in open)
             {
@@ -1482,6 +1546,18 @@ public static class Repo
             return Str(doc.RootElement, "code") == "PGRST202";
         }
         catch (JsonException) { return false; }
+    }
+
+    /// <summary>The error's own `code` field -- a Postgres SQLSTATE or a PGRST code.</summary>
+    static string? ErrCode(Exception e)
+    {
+        if (e is not PostgrestException { Content: { } content }) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            return Str(doc.RootElement, "code");
+        }
+        catch (JsonException) { return null; }
     }
 
     static string Err(Exception e)
